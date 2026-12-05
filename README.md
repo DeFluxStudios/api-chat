@@ -36,10 +36,24 @@ The key is kept in the editor's SecretStorage, never in settings or files, and i
 `ANTHROPIC_API_KEY`. All usage is billed to that key; the panel shows the cost of each run and the
 panel total. The key is redacted from anything the CLI prints.
 
+## The panel
+
+- The top line picks, starts or removes a conversation.
+- The log is grouped by turn: your message, one **Activity** line for what the run did (tool calls,
+  subagents, notes, hook blocks and other events), then the answers and the cost. Activity is open while the run is going and folds
+  when it ends; click it to read it again. A problem the run reported is counted on the closed line.
+- A permission request is one line above the prompt with its buttons. Click the line for the full
+  request. A request the line cannot show in full (more than one field, more than one line, or too
+  long for the panel) starts open, so nothing is approved unseen.
+- The folder line above the prompt shows the working folder, extra folders, saved rules, the budget and
+  whether context is set; open it to change them.
+- Model, effort and permission mode sit under the prompt. Advisor, auto-allowed reads and Ultracode
+  are under **More**, which shows how many are on. Send becomes Stop while a run is going.
+
 ## Spend guard
 
 - **Budget** is the most one run (one send) may spend, in USD. The run ends when it gets there and
-  the panel says so. Leave the field blank to use `apiChat.maxBudgetUsd`; enter `0` for no cap.
+  the panel says so. It is on the folder line above the prompt. Leave the field blank to use `apiChat.maxBudgetUsd`; enter `0` for no cap.
 - **Ultracode** is the only way to run multi-agent workflows: the Workflow tool is denied unless the
   box is ticked.
 
@@ -52,7 +66,7 @@ panel total. The key is redacted from anything the CLI prints.
   conversations and restarts. It is not offered for file writes/edits, web tools, subagents (Agent),
   workflows or MCP tools: those ask every time. Answering one card with Always also answers the
   waiting cards the new rule covers. Shell commands can be approved by their first two words (simple commands
-  only). Active allows and saved prefixes are listed under the toolbar; click × to remove one.
+  only). Active allows and saved prefixes are listed on the folder line above the prompt; open it to remove one.
 
 ## Events in the panel
 
