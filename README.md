@@ -70,10 +70,13 @@ or files you choose, with no tools, so nothing asks for permission and the works
   pick, then asks for the question and whether you want the answer **Now** or as a **Batch**.
 - **Batch** costs half as much and the answer arrives within 24 hours, usually within one.
   **API Chat: Collect Batch Answers** opens the answers that are ready.
-- The material is sent before the question with a cache breakpoint after it, so a second question
-  about the same material within the cache's lifetime reads it from the cache.
+- The material is sent before the question with a cache breakpoint after it. When the material is
+  large enough to cache (roughly one to four thousand tokens, depending on the model), a second
+  question about it within the cache's lifetime reads it from the cache.
 - PDFs and images are uploaded once through the Files API and referred to by id afterwards. An
-  uploaded file can be read by any key in the same API workspace, and is removed after seven days.
+  uploaded file can be read by any key in the same API workspace. The upload asks for the file to
+  expire after seven days.
+- Text files over 2 MB and files that are not text, PDF or an image are refused with a reason.
 - `apiChat.directStopSequences` ends the answer at a string you choose.
 - If the model declines a request, Fable, Opus and Sonnet runs fall back to another model inside the
   same call (not in a batch). The answer tab says which model answered.

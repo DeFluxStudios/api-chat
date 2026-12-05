@@ -15,8 +15,9 @@ const INSTRUCTIONS = 'You answer one question about the material you are given. 
 
 // The request body. Order matters for the cache, which matches from the start: the fixed
 // instructions first, then the material (the same for every question asked of it), then the
-// question. A breakpoint closes the instructions and another closes the material, so a second
-// question about the same material reads both from the cache.
+// question. One breakpoint closes the material, so a second question about the same material
+// reads the instructions and the material from the cache. Material below the model's minimum
+// cacheable size (roughly one to four thousand tokens) is simply not cached; that is not an error.
 //   texts: [{ name, text }]   files: [{ id, title, kind: 'document' | 'image' }]   (from the Files API)
 function buildParams({ model, texts = [], files = [], question, stopSequences = [], effort, longCache }) {
   const q = String(question || '').trim();
@@ -33,7 +34,7 @@ function buildParams({ model, texts = [], files = [], question, stopSequences = 
   material[material.length - 1].cache_control = mark;
   const params = {
     model, max_tokens: MAX_TOKENS,
-    system: [{ type: 'text', text: INSTRUCTIONS, cache_control: mark }],
+    system: [{ type: 'text', text: INSTRUCTIONS }],
     messages: [{ role: 'user', content: [...material, { type: 'text', text: q }] }],
   };
   const stops = stopSequences.map((s) => String(s)).filter((s) => s.trim() !== '');

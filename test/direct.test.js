@@ -11,7 +11,7 @@ const d = require('../direct');
 let p = d.buildParams({ model: 'claude-sonnet-5-5', texts: [{ name: 'a.md', text: 'alpha' }, { name: 'b "x".md', text: 'beta' }], question: ' why? ' });
 assert.strictEqual(p.model, 'claude-sonnet-5-5');
 assert.strictEqual(p.max_tokens, d.MAX_TOKENS);
-assert.deepStrictEqual(p.system, [{ type: 'text', text: d.INSTRUCTIONS, cache_control: { type: 'ephemeral' } }]);
+assert.deepStrictEqual(p.system, [{ type: 'text', text: d.INSTRUCTIONS }], 'the short instructions carry no breakpoint of their own');
 const c = p.messages[0].content;
 assert.strictEqual(c.length, 3);
 assert.strictEqual(c[0].cache_control, undefined, 'only the last piece of material carries the breakpoint');
@@ -26,7 +26,7 @@ p = d.buildParams({ model: 'claude-opus-5-5', files: [{ id: 'file_1', title: 'r.
   texts: [], question: 'q', stopSequences: ['END', ' ', ''], effort: 'low', longCache: true });
 assert.deepStrictEqual(p.messages[0].content[0], { type: 'document', source: { type: 'file', file_id: 'file_1' }, title: 'r.pdf' });
 assert.deepStrictEqual(p.messages[0].content[1], { type: 'image', source: { type: 'file', file_id: 'file_2' }, cache_control: { type: 'ephemeral', ttl: '1h' } });
-assert.deepStrictEqual(p.system[0].cache_control, { type: 'ephemeral', ttl: '1h' });
+assert.strictEqual(JSON.stringify(p).split('cache_control').length - 1, 1, 'one breakpoint in the whole request');
 assert.deepStrictEqual(p.stop_sequences, ['END']);
 assert.deepStrictEqual(p.output_config, { effort: 'low' });
 assert.ok(!('output_config' in d.buildParams({ model: 'm', texts: [{ name: 'a', text: 'b' }], question: 'q', effort: 'turbo' })), 'unknown effort is dropped');
@@ -52,27 +52,30 @@ assert.strictEqual(d.usageLine({ input_tokens: 12, cache_read_input_tokens: 3000
 assert.strictEqual(d.readBatchResult({ result: { type: 'succeeded', message: { stop_reason: 'end_turn', content: [{ type: 'text', text: 'ok' }], usage: { output_tokens: 1 } } } }).text, 'ok');
 assert.ok(/failed: bad model/.test(d.readBatchResult({ result: { type: 'errored', error: { error: { message: 'bad model' } } } }).note));
 assert.ok(/expired/.test(d.readBatchResult({ result: { type: 'expired' } }).note));
+assert.ok(/cancelled/.test(d.readBatchResult({ result: { type: 'canceled' } }).note));
 assert.ok(/No result/.test(d.readBatchResult({}).note));
 
 // the client wrapper and the commands, against a stand-in SDK and editor
 const calls = [];
 class APIError extends Error {}
 class AuthenticationError extends APIError {}
+class NotFoundError extends APIError {}
 class FakeAnthropic {
   constructor(opts) {
     calls.push(['new', opts.apiKey]);
     const reply = { model: 'claude-sonnet-5-5', stop_reason: 'end_turn', content: [{ type: 'text', text: 'the answer' }], usage: { input_tokens: 5, cache_read_input_tokens: 0, cache_creation_input_tokens: 2000, output_tokens: 7 } };
-    const stream = (name) => (params) => { calls.push([name, params]); return { finalMessage: async () => { if (FakeAnthropic.fail) throw new AuthenticationError('bad key'); return reply; } }; };
+    const stream = (name) => (params) => { calls.push([name, params]); return { finalMessage: async () => { if (FakeAnthropic.fail) throw new AuthenticationError('bad key');
+      if (FakeAnthropic.gone && JSON.stringify(params).includes(FakeAnthropic.gone)) throw new NotFoundError('no such file'); return reply; } }; };
     this.messages = { stream: stream('stream'), batches: {
       create: async (body) => { calls.push(['batch.create', body]); return { id: 'batch_1', processing_status: 'in_progress' }; },
-      retrieve: async (id) => { calls.push(['batch.retrieve', id]); return { id, processing_status: FakeAnthropic.ended ? 'ended' : 'in_progress' }; },
+      retrieve: async (id) => { calls.push(['batch.retrieve', id]); if (id === 'batch_lost') throw new NotFoundError('no such batch'); return { id, processing_status: FakeAnthropic.ended ? 'ended' : 'in_progress' }; },
       results: async (id) => { calls.push(['batch.results', id]); return (async function* () { yield { custom_id: 'q1', result: { type: 'succeeded', message: reply } }; })(); },
     } };
     this.beta = { messages: { stream: stream('beta.stream') } };
-    this.files = { upload: async (body) => { calls.push(['upload', Object.keys(body).sort().join(','), body.expires_in_seconds]); return { id: 'file_9' }; } };
+    this.files = { upload: async (body) => { calls.push(['upload', Object.keys(body).sort().join(','), body.expires_in_seconds]); FakeAnthropic.uploads = (FakeAnthropic.uploads || 0) + 1; return { id: 'file_' + (8 + FakeAnthropic.uploads) }; } };
   }
 }
-Object.assign(FakeAnthropic, { APIError, AuthenticationError });
+Object.assign(FakeAnthropic, { APIError, AuthenticationError, NotFoundError });
 const sdk = { default: FakeAnthropic, toFile: async (stream, name, opts) => { await new Promise((done, fail) => { stream.once('open', done); stream.once('error', fail); }); stream.destroy(); return { name, type: opts.type }; } };
 
 const shown = [], notes = [], state = new Map(), commands = {};
@@ -99,7 +102,8 @@ Module._load = function (request, ...rest) {
   return load.call(this, request, ...rest);
 };
 const ctx = { subscriptions: [], globalState: { get: (k, def) => (state.has(k) ? state.get(k) : def), update: async (k, v) => { state.set(k, v); } } };
-const getKey = async () => 'sk-test';
+let apiKey = 'sk-test';
+const getKey = async () => apiKey;
 
 (async () => {
   require('../direct-commands').register(ctx, getKey);
@@ -134,6 +138,33 @@ const getKey = async () => 'sk-test';
   await commands['apiChat.directCollect']();
   assert.strictEqual(state.get('apiChat.batches').length, 0);
   assert.ok(/the answer\n\n---\nTokens: .* · batch: half price/.test(shown[0]), shown[0]);
+
+  // an old batch and one the API does not know leave the list; neither opens a tab
+  shown.length = 0;
+  await ctx.globalState.update('apiChat.batches', [{ id: 'batch_old', question: 'old', model: 'm', created: Date.now() - 30 * 86400000 }, { id: 'batch_lost', question: 'lost', model: 'm', created: Date.now() }]);
+  await commands['apiChat.directCollect']();
+  assert.strictEqual(state.get('apiChat.batches').length, 0);
+  assert.strictEqual(shown.length, 0);
+  assert.ok(/2 removed from the list/.test(notes[notes.length - 1]), notes[notes.length - 1]);
+
+  // a stored file id the API no longer knows: the file is uploaded again and the question asked once more
+  vscode.window.activeTextEditor = undefined; calls.length = 0; shown.length = 0;
+  FakeAnthropic.gone = 'file_9'; answers = ['Third', 'now'];
+  await commands['apiChat.directAsk']();
+  assert.strictEqual(calls.filter((x) => x[0] === 'upload').length, 1, 'uploaded again after the 404');
+  assert.strictEqual(calls.filter((x) => x[0] === 'beta.stream').length, 2);
+  assert.ok(/the answer/.test(shown[0]));
+  // another API key does not reuse the first key's upload
+  calls.length = 0; apiKey = 'sk-other'; answers = ['Fourth', 'now'];
+  await commands['apiChat.directAsk']();
+  assert.strictEqual(calls.filter((x) => x[0] === 'upload').length, 1, 'a different key uploads its own copy');
+  assert.ok(!JSON.stringify([...state.entries()]).includes('sk-'), 'no API key in stored state');
+
+  // a file that is not text is refused before anything is sent
+  const bin = path.join(tmp, 'archive.zip'); fs.writeFileSync(bin, Buffer.from([80, 75, 0, 0, 1]));
+  vscode.window.showOpenDialog = async () => [{ fsPath: bin }]; calls.length = 0; answers = ['q', 'now'];
+  await commands['apiChat.directAsk']();
+  assert.ok(/archive\.zip is not a text file/.test(notes[notes.length - 1]) && calls.length === 0, notes[notes.length - 1]);
 
   // a rejected key is explained through the SDK's typed error; a missing SDK says how to install it
   vscode.window.activeTextEditor = { selection: {}, document: { fileName: 'n.md', getText: () => 'text' } };

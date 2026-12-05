@@ -6,6 +6,18 @@ const path = require('path');
 const FILE_TTL_SECONDS = 7 * 86400; // uploaded files are removed by the API after a week
 const MIME = { '.pdf': 'application/pdf', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp' };
 const mimeOf = (file) => MIME[path.extname(file).toLowerCase()] || null;
+const TEXT_LIMIT = 2 * 1024 * 1024;
+
+// A file to send as text. Refuses what cannot be read as text, with a reason a person can act on.
+function readText(file) {
+  const size = fs.statSync(file).size;
+  if (size > TEXT_LIMIT) throw new Error(`${path.basename(file)} is ${(size / 1048576).toFixed(1)} MB; text files over 2 MB are not sent. Select the part you need instead.`);
+  const text = fs.readFileSync(file, 'utf8');
+  if (text.includes('\u0000')) throw new Error(`${path.basename(file)} is not a text file. Direct mode takes text, PDFs and images; convert other formats to text or PDF first.`);
+  return text;
+}
+// True for the SDK's 404: a file or batch id this key's workspace does not know.
+const isNotFound = (sdk, error) => { const A = sdk.default || sdk; return !!A.NotFoundError && error instanceof A.NotFoundError; };
 
 function loadSdk() {
   try { return require('@anthropic-ai/sdk'); } catch {
@@ -52,4 +64,4 @@ function explain(sdk, error) {
   return String((error && error.message) || error);
 }
 
-module.exports = { loadSdk, makeClient, runNow, uploadFile, createBatch, getBatch, batchResults, explain, mimeOf, FILE_TTL_SECONDS };
+module.exports = { loadSdk, makeClient, runNow, uploadFile, createBatch, getBatch, batchResults, explain, mimeOf, readText, isNotFound, FILE_TTL_SECONDS };
