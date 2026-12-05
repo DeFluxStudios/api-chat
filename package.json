@@ -10,10 +10,13 @@
   "main": "./extension.js",
   "scripts": { "test": "node test/run.js" },
   "files": ["*.js", "media/", "LICENSE", "README.md"],
+  "dependencies": { "@anthropic-ai/sdk": "^1.17.0" },
   "activationEvents": [],
   "contributes": {
     "commands": [
       { "command": "apiChat.open", "title": "API Chat: Open" },
+      { "command": "apiChat.directAsk", "title": "API Chat: Ask About This Text or File (direct, no tools)" },
+      { "command": "apiChat.directCollect", "title": "API Chat: Collect Batch Answers" },
       { "command": "apiChat.setKey", "title": "API Chat: Set API Key" },
       { "command": "apiChat.clearKey", "title": "API Chat: Clear API Key" }
     ],
@@ -66,6 +69,23 @@
           "default": 100000,
           "minimum": 0,
           "markdownDescription": "When a conversation's context passes this many tokens, the panel suggests starting a new one, because every step sends the whole context again. `0` = never."
+        },
+        "apiChat.directStopSequences": {
+          "type": "array",
+          "items": { "type": "string" },
+          "default": [],
+          "markdownDescription": "Direct mode only: the answer ends as soon as the model writes one of these strings (`stop_sequences`). The string itself is not included."
+        },
+        "apiChat.directEffort": {
+          "type": "string",
+          "default": "",
+          "enum": ["", "low", "medium", "high", "xhigh", "max"],
+          "markdownDescription": "Direct mode only: effort for the answer. Empty uses the model's own default."
+        },
+        "apiChat.directLongCache": {
+          "type": "boolean",
+          "default": false,
+          "markdownDescription": "Direct mode only: cache the material for 1 hour, not 5 minutes. Worth it when you ask several questions about the same material with pauses between them; a 1-hour cache write costs 2x input, not 1.25x."
         },
         "apiChat.backgroundWaitCeilingMs": {
           "type": "number",
