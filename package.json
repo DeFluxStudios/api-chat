@@ -49,6 +49,24 @@
           "minimum": 0,
           "markdownDescription": "Most a single run may spend, in USD (`--max-budget-usd`). The run ends when it gets there. The panel's Budget field overrides it for that panel. `0` = no cap."
         },
+        "apiChat.longCache": {
+          "type": "boolean",
+          "default": true,
+          "markdownDescription": "Ask for a 1-hour prompt cache for the main conversation (`CLAUDE_CODE_PROMPT_CACHE_TTL=1h`). With an API key the CLI's cache lasts 5 minutes, so a send after a short pause pays to write the whole conversation again. A 1-hour write costs 2x input, not 1.25x. The panel's Long cache box overrides it for that panel."
+        },
+        "apiChat.subagentModel": {
+          "type": "string",
+          "default": "",
+          "enum": ["", "claude-sonnet-5-5", "claude-haiku-5-5", "claude-opus-5-5"],
+          "enumDescriptions": ["The CLI's own choice (usually the main model)", "Sonnet 5.5", "Haiku 5.5", "Opus 5.5"],
+          "markdownDescription": "Model for subagents and workflow agents that do not name one (`CLAUDE_CODE_SUBAGENT_MODEL`). The advisor keeps its own model."
+        },
+        "apiChat.contextNudgeTokens": {
+          "type": "number",
+          "default": 100000,
+          "minimum": 0,
+          "markdownDescription": "When a conversation's context passes this many tokens, the panel suggests starting a new one, because every step sends the whole context again. `0` = never."
+        },
         "apiChat.backgroundWaitCeilingMs": {
           "type": "number",
           "default": 0,

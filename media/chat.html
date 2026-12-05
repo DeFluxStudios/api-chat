@@ -88,6 +88,9 @@
   #allows { display: flex; gap: 4px; flex-wrap: wrap; align-items: center; min-height: 22px; }
   .chip { display: inline-flex; align-items: center; gap: 2px; padding: 0 2px 0 7px; border: 1px solid var(--vscode-panel-border); border-radius: 10px; font-family: var(--vscode-editor-font-family); font-size: 0.9em; }
   .chip button { padding: 2px 3px; line-height: 1; border-radius: 8px; }
+  #hint { padding: 2px 8px; font-size: 0.85em; opacity: 0.85; }
+  #hint:empty { display: none; }
+  #hint .warn { color: var(--vscode-editorWarning-foreground, var(--vscode-errorForeground)); }
 
   /* the prompt, with the settings for the next message under it */
   #box { margin: 6px 10px 10px; border: 1px solid var(--vscode-input-border, var(--vscode-panel-border)); border-radius: 6px; background: var(--vscode-input-background); }
@@ -121,6 +124,7 @@
 </div>
 <div id="log" aria-live="polite"></div>
 <div id="asks"></div>
+<div id="hint"></div>
 <details id="setup">
   <summary title="Working folder, extra folders, saved rules and context"><svg class="icon" aria-hidden="true"><use href="#i-folder"/></svg><span class="grow" id="where"></span><span class="chg">Change</span><span class="shut">Close</span></summary>
   <div id="sheet">
@@ -163,6 +167,7 @@
           </select></label>
         <label title="Read, Glob, Grep, LS and TodoWrite never prompt. Shell commands always ask."><input type="checkbox" id="autoReads">Auto-allow reads</label>
         <label title="Opt into multi-agent workflows: prefixes the prompt with 'ultracode:' and allows the Workflow tool, which is denied otherwise"><input type="checkbox" id="ultracode">Ultracode</label>
+        <label title="Keep this conversation's prompt cache for 1 hour, not 5 minutes. Writing to it costs more (2x input, not 1.25x), and coming back after a pause costs far less."><input type="checkbox" id="longCache">Long cache</label>
       </div>
     </details>
     <span id="go"><button id="send">Send</button><button id="stop" class="sec" hidden>Stop</button></span>
@@ -259,7 +264,7 @@
   }
 
   const prefs = () => ({ model: $('model').value, effort: $('effort').value, mode: $('mode').value, advisor: $('advisor').checked, advisorModel: $('advisorModel').value, autoReads: $('autoReads').checked,
-    ultracode: $('ultracode').checked, budget: $('budget').value, cwd: $('cwd').value, extraDirs: $('extra').value });
+    ultracode: $('ultracode').checked, longCache: $('longCache').checked, budget: $('budget').value, cwd: $('cwd').value, extraDirs: $('extra').value });
   // the closed lines say what is set, so nothing has to be opened to check it
   function where() {
     const extra = $('extra').value.split(';').filter((x) => x.trim()).length;
@@ -270,11 +275,11 @@
     parts.push(cap > 0 ? 'budget $' + cap : 'no budget');
     if ($('ctx').value.trim()) parts.push('context set');
     $('where').textContent = $('where').title = parts.join(' · ');
-    const on = ['advisor', 'autoReads', 'ultracode'].filter((id) => $(id).checked).length;
+    const on = ['advisor', 'autoReads', 'ultracode', 'longCache'].filter((id) => $(id).checked).length;
     $('moreSum').textContent = on ? 'More · ' + on + ' on' : 'More';
   }
   const savePrefs = () => { where(); vs.postMessage({ type: 'prefs', prefs: prefs() }); };
-  for (const id of ['model', 'advisor', 'advisorModel', 'effort', 'mode', 'autoReads', 'ultracode', 'budget', 'extra']) $(id).addEventListener('change', savePrefs);
+  for (const id of ['model', 'advisor', 'advisorModel', 'effort', 'mode', 'autoReads', 'ultracode', 'longCache', 'budget', 'extra']) $(id).addEventListener('change', savePrefs);
   $('cwd').addEventListener('change', () => { savePrefs(); vs.postMessage({ type: 'getContext', cwd: $('cwd').value }); });
   let ctxTimer;
   const saveCtx = () => { clearTimeout(ctxTimer); where(); vs.postMessage({ type: 'setContext', cwd: $('cwd').value, text: $('ctx').value }); };
@@ -346,6 +351,18 @@
   $('text').addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) send(); });
 
   // what the run is doing now, on its Activity line
+  // cost guard: settings changed since the conversation started, and the state of its prompt cache
+  let guard = { notes: [], cache: null };
+  function hint() {
+    const box = $('hint'); box.textContent = '';
+    const line = (text, warn) => { const d = document.createElement('div'); d.textContent = text; if (warn) d.className = 'warn'; box.appendChild(d); };
+    for (const t of guard.notes) line(t, true);
+    const c = guard.cache; if (!c) return;
+    const left = c.until - Date.now();
+    if (left <= 0) line(c.cold, true);
+    else line('Cache warm for ' + (left >= 60000 ? Math.ceil(left / 60000) + ' min' : Math.ceil(left / 1000) + ' s') + ' more.');
+  }
+  setInterval(hint, 5000);
   let runStart = 0, lastAct = 0, tick = null;
   const fmt = (ms) => { const t = Math.floor(ms / 1000); return Math.floor(t / 60) + 'm ' + String(t % 60).padStart(2, '0') + 's'; };
   function status() {
@@ -379,12 +396,13 @@
       const p = m.prefs;
       $('model').value = p.model; $('effort').value = p.effort; $('mode').value = p.mode;
       $('advisor').checked = p.advisor !== false; $('advisorModel').value = p.advisorModel || 'claude-opus-5-5';
-      $('autoReads').checked = !!p.autoReads; $('ultracode').checked = !!p.ultracode;
+      $('autoReads').checked = !!p.autoReads; $('ultracode').checked = !!p.ultracode; $('longCache').checked = p.longCache !== false;
       budgetDefault = Number(m.budgetDefault) || 0; $('budget').value = p.budget || ''; $('budget').placeholder = budgetDefault > 0 ? 'USD, ' + budgetDefault + ' if blank' : 'USD, none if blank';
       $('cwd').value = p.cwd; $('extra').value = p.extraDirs || ''; setCtx(m.context);
     }
     else if (m.type === 'convs') convs(m.list, m.current);
     else if (m.type === 'allows') allows(m);
+    else if (m.type === 'guard') { guard = m; hint(); }
     else if (m.type === 'context') setCtx(m.text);
     else if (m.type === 'resumed') { if (m.cwd) $('cwd').value = m.cwd; if (m.model) $('model').value = m.model; setCtx(m.context); savePrefs(); }
     else if (m.type === 'clear') { log.textContent = ''; turn = null; }
