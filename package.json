@@ -15,7 +15,8 @@
     "commands": [
       { "command": "apiChat.open", "title": "API Chat: Open" },
       { "command": "apiChat.setKey", "title": "API Chat: Set API Key" },
-      { "command": "apiChat.clearKey", "title": "API Chat: Clear API Key" }
+      { "command": "apiChat.clearKey", "title": "API Chat: Clear API Key" },
+      { "command": "apiChat.reload", "title": "API Chat: Reload Extension Code" }
     ],
     "configuration": {
       "title": "API Chat",
