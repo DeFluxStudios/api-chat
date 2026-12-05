@@ -1,5 +1,12 @@
 // Run with: node test/reload.test.js
 // Reload button: loads the extension's own files again, refuses mid-run, keeps the running copy when the new one is broken.
+// It swaps loaded modules, so under test/run.js it runs in a process of its own and cannot disturb the other files.
+if (require.main !== module) {
+  const r = require('child_process').spawnSync(process.execPath, [__filename], { encoding: 'utf8' });
+  process.stdout.write(r.stdout || '');
+  if (r.status !== 0) { process.stderr.write(r.stderr || ''); process.exit(1); }
+  return;
+}
 const assert = require('assert');
 const Module = require('module');
 const path = require('path');
@@ -7,8 +14,7 @@ const cp = require('child_process');
 const { EventEmitter } = require('events');
 
 const items = [], commands = {}, warnings = [], errors = [], panels = [];
-let disposed = 0;
-const thing = (extra) => Object.assign({ dispose() { disposed++; } }, extra);
+const thing = (extra) => Object.assign({ dispose() {} }, extra);
 const fake = {
   StatusBarAlignment: { Left: 1, Right: 2 },
   ViewColumn: { Beside: 2 },
@@ -59,11 +65,13 @@ const tick = () => new Promise((r) => setTimeout(r, 5));
 
     // nothing open: reload swaps the code, disposes what the old copy registered and registers again
     const before = ctx.subscriptions.slice();
+    let gone = 0;
+    for (const d of before) { const real = d.dispose; d.dispose = function () { gone++; return real.apply(this, arguments); }; }
     const oldOpen = commands['apiChat.open'];
     assert.strictEqual(commands['apiChat.reload'](), true);
     assert.strictEqual(loads, 1, 'the extension file was read again');
     assert.notStrictEqual(require(file), first, 'a new copy of the module is in use');
-    assert.strictEqual(disposed, before.length, 'everything the old copy registered was disposed');
+    assert.strictEqual(gone, before.length, 'everything the old copy registered was disposed');
     assert.ok(ctx.subscriptions.length === before.length && ctx.subscriptions.every((d) => !before.includes(d)));
     assert.notStrictEqual(commands['apiChat.open'], oldOpen);
 
