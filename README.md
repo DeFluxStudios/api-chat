@@ -36,6 +36,20 @@ The key is kept in the editor's SecretStorage, never in settings or files, and i
 `ANTHROPIC_API_KEY`. All usage is billed to that key; the panel shows the cost of each run and the
 panel total. The key is redacted from anything the CLI prints.
 
+## The panel
+
+- The top line picks, starts or removes a conversation.
+- The log is grouped by turn: your message, one **Activity** line for what the run did (tool calls,
+  subagents, notes), then the answers and the cost. Activity is open while the run is going and folds
+  when it ends; click it to read it again.
+- A permission request is one line above the prompt with its buttons. Click the line for the full
+  request. A request the line cannot show in full (more than one field, more than one line, or too
+  long for the panel) starts open, so nothing is approved unseen.
+- The folder line above the prompt shows the working folder, extra folders, saved rules and whether
+  context is set; open it to change them.
+- Model, effort and permission mode sit under the prompt. Advisor, auto-allowed reads and Ultracode
+  are under **More**, which shows how many are on. Send becomes Stop while a run is going.
+
 ## Permissions
 
 - **Auto-allow reads** lets Read, Glob, Grep, LS and TodoWrite run without asking, but only inside the
@@ -43,7 +57,7 @@ panel total. The key is redacted from anything the CLI prints.
 - **auto-accept file edits** allows edits only inside those same folders.
 - **Always allow** is offered for other tools for the rest of the conversation, but not for file
   writes/edits or web tools. Shell commands can be approved by their first two words (simple commands
-  only). Active allows and saved prefixes are listed under the toolbar; click × to remove one.
+  only). Active allows and saved prefixes are listed on the folder line above the prompt; open it to remove one.
 
 ## Choosing a model
 
