@@ -98,5 +98,5 @@ const base = { type: 'send', effort: 'high', mode: 'default', advisor: true, adv
 
   onDispose();
   fs.rmSync(tmp, { recursive: true, force: true });
-  console.log('panel.test.js ok');
+  console.log('cost-panel.test.js ok');
 })().catch((e) => { console.error(e); process.exit(1); });
