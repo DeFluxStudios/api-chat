@@ -8,7 +8,7 @@ const path = require('path');
 const os = require('os');
 const http = require('http');
 const crypto = require('crypto');
-const { budgetUsd, spendArgs, hitBudget } = require('./spend.js');
+const { budgetUsd, spendArgs, hitBudget, budgetLine } = require('./spend.js');
 
 const KEY = 'apiChat.anthropicKey';
 const PREFS = 'apiChat.prefs';
@@ -380,7 +380,7 @@ function openPanel(ctx) {
         post({ type: 'done', final: typeof runResult.result === 'string' ? runResult.result : '',
           text: `Done (${runResult.subtype}) · this run $${cost.toFixed(3)} · panel total $${spent.toFixed(3)}` });
         post({ type: 'sys', text: usageLine(runResult) });
-        if (hitBudget(runResult)) post({ type: 'sys', text: `Stopped at the $${budget.toFixed(2)} budget for this run. Raise the Budget field (or apiChat.maxBudgetUsd) and send again to continue.` });
+        if (hitBudget(runResult, budget)) post({ type: 'sys', text: budgetLine(runResult, budget) });
       }
       post({ type: 'busy', on: false });
     });

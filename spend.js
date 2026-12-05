@@ -24,7 +24,16 @@ function spendArgs({ budget, ultracode }) {
   return args;
 }
 
-// True when a result event says the run stopped because it reached the budget.
-const hitBudget = (result) => /budget/i.test(String((result && result.subtype) || ''));
+// True when the run reached its budget: the result says so, or the run cost at least the budget.
+// The CLI can let the model wrap up after the cap and still report success (seen live: a 0.50 cap,
+// 0.68 spent, subtype success), so the cost is checked too.
+function hitBudget(result, budget) {
+  if (!result) return false;
+  if (/budget/i.test(String(result.subtype || ''))) return true;
+  return budget > 0 && Number(result.total_cost_usd) >= budget;
+}
 
-module.exports = { budgetUsd, spendArgs, hitBudget };
+// The line the panel shows when a run reached its budget.
+const budgetLine = (result, budget) => `Reached the $${budget.toFixed(2)} budget for this run (spent $${(Number(result && result.total_cost_usd) || 0).toFixed(2)}). Raise the Budget field (or apiChat.maxBudgetUsd) and send again to continue.`;
+
+module.exports = { budgetUsd, spendArgs, hitBudget, budgetLine };

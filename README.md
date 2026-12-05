@@ -39,7 +39,7 @@ panel total. The key is redacted from anything the CLI prints.
 ## Spend guard
 
 - **Budget** is the most one run (one send) may spend, in USD. The run ends when it gets there and
-  the panel says so. Leave the field blank to use `apiChat.maxBudgetUsd`; enter `0` for no cap.
+  the panel says so; the CLI lets the step in progress finish, so a run can end a little past it. Leave the field blank to use `apiChat.maxBudgetUsd`; enter `0` for no cap.
 - **Ultracode** is the only way to run multi-agent workflows: the Workflow tool is denied unless the
   box is ticked.
 
