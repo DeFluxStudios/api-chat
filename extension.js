@@ -3,6 +3,7 @@
 // delegates to) is routed to the panel through permission-mcp.js for the person to answer.
 const vscode = require('vscode');
 const cp = require('child_process');
+const { eventLevel, eventArgs, eventRows, denialRows } = require('./events.js');
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
@@ -316,6 +317,9 @@ function openPanel(ctx) {
     if (context) args.push('--append-system-prompt', context);
     for (const d of String(m.extraDirs || '').split(';').map((x) => x.trim()).filter(Boolean)) args.push('--add-dir', d);
     if (sessionId) args.push('--resume', sessionId);
+    // hook results, compaction, retries and denials are shown in the panel (apiChat.showEvents)
+    const showEvents = eventLevel(cfg().get('showEvents'));
+    args.push(...eventArgs(showEvents));
     // wait for background tasks (subagents, long commands) up to apiChat.backgroundWaitCeilingMs;
     // the default 0 means however long they take, so print mode doesn't exit and stop the run partway
     const ceiling = Number(cfg().get('backgroundWaitCeilingMs', 0));
@@ -365,12 +369,13 @@ function openPanel(ctx) {
           }
         } else if (ev.type === 'result' && !sub) {
           runResult = ev; // the CLI can emit more than one; the last carries the run's total
-        }
+        } else for (const r of eventRows(ev, showEvents)) post({ type: r.type, text: r.text, sub });
       }
     });
     proc.stderr.on('data', (d) => post({ type: 'err', text: redact(d.toString()) }));
     proc.on('close', () => {
       proc = null; denyAll();
+      for (const r of denialRows(runResult, showEvents)) post(r);
       if (runResult) {
         const cost = runResult.total_cost_usd || 0;
         spent += cost; touchConv(cost);

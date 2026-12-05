@@ -8,7 +8,8 @@
   "repository": { "type": "git", "url": "https://github.com/tunaria/api-chat.git" },
   "engines": { "vscode": "^1.80.0" },
   "main": "./extension.js",
-  "files": ["extension.js", "permission-mcp.js", "media/", "LICENSE", "README.md"],
+  "scripts": { "test": "node test/run.js" },
+  "files": ["*.js", "media/", "LICENSE", "README.md"],
   "activationEvents": [],
   "contributes": {
     "commands": [
@@ -47,6 +48,13 @@
           "default": 0,
           "minimum": 0,
           "markdownDescription": "How long (ms) a print-mode run waits for background tasks (subagents, long commands) before exiting. `0` = no ceiling: wait however long they take. Sets `CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS` for the CLI."
+        },
+        "apiChat.showEvents": {
+          "type": "string",
+          "default": "problems",
+          "enum": ["off", "problems", "all"],
+          "enumDescriptions": ["Assistant text and tool calls only", "Also hooks that block or fail, failed MCP servers, API retries, compaction and denied tool calls", "Also every hook result, what loaded at the start of a run, and failed tool calls"],
+          "markdownDescription": "Which CLI events the panel shows besides the assistant's text. Anything but `off` passes `--include-hook-events` to the CLI."
         }
       }
     }
