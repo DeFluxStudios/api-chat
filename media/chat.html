@@ -126,12 +126,13 @@
     add('you', text); $('text').value = '';
     vs.postMessage(Object.assign({ type: 'send', text }, prefs()));
   }
+  const cards = new Map(); // permission cards still waiting, by request id
   function ask(m) {
     const d = document.createElement('div'); d.className = 'm ask' + (m.sub ? ' sub' : '');
-    d.textContent = (m.sub ? 'Subagent wants: ' : 'Wants: ') + m.tool; $('asks').appendChild(d);
+    d.textContent = (m.sub ? 'Subagent wants: ' : 'Wants: ') + m.tool; $('asks').appendChild(d); cards.set(m.id, { d, tool: m.tool });
     const pre = document.createElement('pre'); pre.textContent = m.input; d.appendChild(pre);
     const b = document.createElement('div'); b.className = 'btns'; d.appendChild(b);
-    const answer = (decision, label) => { vs.postMessage({ type: 'answer', id: m.id, decision }); d.remove(); add('sys', label + ': ' + m.tool + (m.prefix ? ' ' + m.prefix : '')); };
+    const answer = (decision, label) => { vs.postMessage({ type: 'answer', id: m.id, decision }); cards.delete(m.id); d.remove(); add('sys', label + ': ' + m.tool + (m.prefix ? ' ' + m.prefix : '')); };
     const opts = [['Allow', 'allow', '']];
     if (m.shell) { if (m.prefix) opts.push(['Always allow `' + m.prefix + '`', 'prefix', 'sec']); }
     else if (m.always) opts.push(['Always allow ' + m.tool, 'always', 'sec']);
@@ -141,12 +142,12 @@
     }
     scroll();
   }
-  // active "Always" allows and saved shell prefixes for this conversation, each removable
+  // "Always" allows and shell prefixes saved for the working folder, each removable
   function allows(m) {
     const box = $('allows'); box.textContent = '';
     const items = m.tools.map((t) => ({ label: t, msg: { tool: t } })).concat(m.prefixes.map((x) => ({ label: x, msg: { prefix: x } })));
     box.hidden = !items.length; if (!items.length) return;
-    const h = document.createElement('span'); h.textContent = 'Always allowed:'; box.appendChild(h);
+    const h = document.createElement('span'); h.textContent = 'Always allowed in this folder:'; box.appendChild(h);
     for (const it of items) {
       const c = document.createElement('span'); c.className = 'chip'; c.textContent = it.label;
       const x = document.createElement('button'); x.className = 'sec'; x.textContent = '×'; x.title = 'Remove';
@@ -194,6 +195,7 @@
     else if (m.type === 'clear') $('log').textContent = '';
     else if (m.type === 'busy') { $('send').disabled = m.on; $('stop').disabled = !m.on; $('conv').disabled = m.on; $('new').disabled = m.on; }
     else if (m.type === 'ask') ask(m);
+    else if (m.type === 'answered') { const c = cards.get(m.id); if (c) { cards.delete(m.id); c.d.remove(); add('sys', 'Allowed by an Always rule: ' + c.tool); } }
     else if (m.type === 'done') { const d = add('sys', m.text); if (m.final) copyBtn(d, m.final, 'Copy final answer'); }
     else { const d = add((m.type === 'text' ? 'bot' : m.type) + (m.sub ? ' sub' : ''), m.text); if (m.type === 'text') copyBtn(d, m.text); }
   });
