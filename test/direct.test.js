@@ -106,7 +106,7 @@ let apiKey = 'sk-test';
 const getKey = async () => apiKey;
 
 // Another test in the same run may have loaded these modules against its own stand-in editor; load them fresh.
-for (const id of Object.keys(require.cache)) if (/[\/]direct(-client|-commands)?\.js$/.test(id)) delete require.cache[id];
+for (const id of Object.keys(require.cache)) if (/^direct(-client|-commands)?\.js$/.test(path.basename(id))) delete require.cache[id];
 
 (async () => {
   require('../direct-commands').register(ctx, getKey);
