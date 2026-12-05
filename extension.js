@@ -86,6 +86,13 @@ async function getKey(ctx, ask) {
 }
 
 function activate(ctx) {
+  // The panel is otherwise reachable only from the command palette; a status bar button makes it findable.
+  const button = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right, 100);
+  button.text = '$(comment-discussion) API Chat';
+  button.tooltip = 'Open an API Chat panel (billed to your own API key)';
+  button.command = 'apiChat.open';
+  button.show();
+  ctx.subscriptions.push(button);
   ctx.subscriptions.push(
     vscode.commands.registerCommand('apiChat.setKey', () => getKey(ctx, true)),
     vscode.commands.registerCommand('apiChat.clearKey', async () => { await ctx.secrets.delete(KEY); vscode.window.showInformationMessage('API Chat key cleared.'); }),
