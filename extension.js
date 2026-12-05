@@ -8,7 +8,7 @@ const path = require('path');
 const os = require('os');
 const http = require('http');
 const crypto = require('crypto');
-const cost = require('./cost');
+const costGuard = require('./cost');
 
 const KEY = 'apiChat.anthropicKey';
 const PREFS = 'apiChat.prefs';
@@ -162,8 +162,8 @@ function openPanel(ctx) {
     const c = conv(), p = Object.assign({}, prefs, g.get(PREFS, {}));
     const long = p.longCache !== false;
     const base = c ? (c.base || { model: c.model }) : null;
-    post({ type: 'guard', notes: cost.guardNotes(base, guardCur(p), c ? c.ctx || 0 : 0, long),
-      cache: c ? cost.cacheState({ lastAt: c.lastAt, tokens: c.ctx, model: c.model, longCache: c.longCache !== false }) : null });
+    post({ type: 'guard', notes: costGuard.guardNotes(base, guardCur(p), c ? c.ctx || 0 : 0, long),
+      cache: c ? costGuard.cacheState({ lastAt: c.lastAt, tokens: c.ctx, model: c.model, longCache: c.longCache !== false }) : null });
   };
 
   // Pick up print-mode (sdk-cli) sessions the CLI saved on disk that the list doesn't know about,
@@ -331,7 +331,7 @@ function openPanel(ctx) {
     // the default 0 means however long they take, so print mode doesn't exit and stop the run partway
     const ceiling = Number(cfg().get('backgroundWaitCeilingMs', 0));
     const longCache = m.longCache !== false;
-    const env = { ...process.env, ...cost.costEnv({ longCache, subagentModel: String(cfg().get('subagentModel', '') || '') }), ANTHROPIC_API_KEY: key,
+    const env = { ...process.env, ...costGuard.costEnv({ longCache, subagentModel: String(cfg().get('subagentModel', '') || '') }), ANTHROPIC_API_KEY: key,
       CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS: String(Number.isFinite(ceiling) && ceiling > 0 ? Math.floor(ceiling) : 0) };
     const redact = redactor(key);
     delete env.CLAUDE_CODE_OAUTH_TOKEN;
@@ -339,8 +339,8 @@ function openPanel(ctx) {
     const resumed = !!sessionId, before = conv();
     const runBase = guardCur(m);
     if (before) {
-      for (const t of cost.guardNotes(before.base || { model: before.model }, runBase, before.ctx || 0, longCache)) post({ type: 'sys', text: t });
-      const cs = cost.cacheState({ lastAt: before.lastAt, tokens: before.ctx, model: before.model, longCache: before.longCache !== false });
+      for (const t of costGuard.guardNotes(before.base || { model: before.model }, runBase, before.ctx || 0, longCache)) post({ type: 'sys', text: t });
+      const cs = costGuard.cacheState({ lastAt: before.lastAt, tokens: before.ctx, model: before.model, longCache: before.longCache !== false });
       if (cs && Date.now() > cs.until) post({ type: 'sys', text: cs.cold });
     }
     run = { mode, autoReads: !!m.autoReads,
@@ -374,7 +374,7 @@ function openPanel(ctx) {
         if (ev.session_id) { sessionId = ev.session_id; if (!registered) { registered = true; touchConv(0); } }
         const sub = !!ev.parent_tool_use_id;
         if (ev.type === 'assistant') {
-          if (!sub && ev.message.usage) lastCtx = cost.contextTokens(ev.message.usage) || lastCtx;
+          if (!sub && ev.message.usage) lastCtx = costGuard.contextTokens(ev.message.usage) || lastCtx;
           for (const c of ev.message.content || []) {
             if (c.type === 'text') post({ type: 'text', text: c.text, sub });
             else if (c.type === 'tool_use') {
@@ -399,11 +399,11 @@ function openPanel(ctx) {
         post({ type: 'sys', text: usageLine(runResult) });
         const list = convs(), c = list.find((x) => x.id === sessionId);
         if (c) {
-          c.totals = cost.addRun(c.totals, runResult); c.lastAt = Date.now(); c.longCache = longCache;
+          c.totals = costGuard.addRun(c.totals, runResult); c.lastAt = Date.now(); c.longCache = longCache;
           if (lastCtx) c.ctx = lastCtx;
           saveConvs(list);
-          const extra = [cost.cacheLine(runResult, resumed), c.totals.runs > 1 ? cost.totalsLine(c.totals) : '',
-            cost.contextNudge(c.ctx || 0, Number(cfg().get('contextNudgeTokens', 100000)))].filter(Boolean);
+          const extra = [costGuard.cacheLine(runResult, resumed), c.totals.runs > 1 ? costGuard.totalsLine(c.totals) : '',
+            costGuard.contextNudge(c.ctx || 0, Number(cfg().get('contextNudgeTokens', 100000)))].filter(Boolean);
           for (const t of extra) post({ type: 'sys', text: t });
         }
         sendGuard();
