@@ -3,7 +3,7 @@
 // delegates to) is routed to the panel through permission-mcp.js for the person to answer.
 const vscode = require('vscode');
 const cp = require('child_process');
-const { eventLevel, eventArgs, eventRows, denialRows } = require('./events.js');
+const { eventLevel, eventArgs, eventRows, denialRows, stderrRows } = require('./events.js');
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
@@ -400,7 +400,7 @@ function openPanel(ctx) {
         } else for (const r of eventRows(ev, showEvents)) post({ type: r.type, text: r.text, sub });
       }
     });
-    proc.stderr.on('data', (d) => post({ type: 'err', text: redact(d.toString()) }));
+    proc.stderr.on('data', (d) => { for (const r of stderrRows(redact(d.toString()), showEvents)) post(r); });
     proc.on('close', () => {
       proc = null; denyAll();
       for (const r of denialRows(runResult, showEvents)) post(r);

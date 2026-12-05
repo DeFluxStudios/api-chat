@@ -1,6 +1,6 @@
 // Run with: node test/events.test.js
 const assert = require('assert');
-const { eventLevel, eventArgs, eventRows, denialRows } = require('../events.js');
+const { eventLevel, eventArgs, eventRows, denialRows, stderrRows } = require('../events.js');
 
 // the setting: unknown values count as "problems"; only "off" drops the CLI flag
 assert.strictEqual(eventLevel('all'), 'all');
@@ -54,6 +54,9 @@ assert.deepStrictEqual(eventRows(user, 'problems'), []);
 assert.deepStrictEqual(eventRows(user, 'all'), [{ type: 'evt', text: 'Tool error: File not found' }]);
 assert.deepStrictEqual(eventRows({ type: 'system', subtype: 'status' }, 'problems'), []);
 assert.deepStrictEqual(eventRows({ type: 'system', subtype: 'status' }, 'all'), [{ type: 'evt', text: 'System event: status' }]);
+// a hook cancelled as the run ends is not a problem (seen live: outcome cancelled, exit 1)
+assert.deepStrictEqual(eventRows(hook({ hook_name: 'Stop', outcome: 'cancelled', exit_code: 1 }), 'problems'), []);
+assert.deepStrictEqual(eventRows(hook({ hook_name: 'Stop', outcome: 'cancelled', exit_code: 1 }), 'all'), [{ type: 'evt', text: 'Hook Stop: cancelled' }]);
 // events that are not ours, or not objects
 assert.deepStrictEqual(eventRows({ type: 'assistant', message: { content: [] } }, 'all'), []);
 assert.deepStrictEqual(eventRows(null, 'all'), []);
@@ -64,5 +67,14 @@ assert.deepStrictEqual(denialRows(result, 'problems'), [{ type: 'warn', text: 'D
 assert.deepStrictEqual(denialRows(result, 'off'), []);
 assert.deepStrictEqual(denialRows({ type: 'result', permission_denials: [] }, 'all'), []);
 assert.deepStrictEqual(denialRows(null, 'all'), []);
+
+// stderr: the connector notice is not an error; anything else still is
+const notice = '\u26a0 claude.ai connectors are disabled because ANTHROPIC_API_KEY or another auth source is set and takes precedence over your claude.ai login \u00b7 Unset it to load your organization\'s connectors\n';
+assert.deepStrictEqual(stderrRows(notice, 'problems'), []);
+assert.deepStrictEqual(stderrRows(notice, 'off'), []);
+assert.strictEqual(stderrRows(notice, 'all')[0].type, 'evt');
+assert.ok(stderrRows(notice, 'all')[0].text.startsWith('CLI notice: claude.ai connectors are disabled'));
+assert.deepStrictEqual(stderrRows('Error: boom\n', 'problems'), [{ type: 'err', text: 'Error: boom\n' }]);
+assert.deepStrictEqual(stderrRows(notice + 'Error: boom\n', 'problems'), [{ type: 'err', text: 'Error: boom' }]);
 
 console.log('events.test.js: ok');

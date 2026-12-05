@@ -77,7 +77,8 @@ Besides the assistant's text and tool calls, the panel shows what the CLI report
   start; API retries; conversation compaction; and, when the run ends, the tool calls that were
   denied, including ones refused by a settings rule or a hook without a card in the panel.
 - `all`: also every hook result, a line saying what loaded at the start of the run (model, mode,
-  tools, MCP servers, CLI version) and failed tool calls.
+  tools, MCP servers, CLI version), failed tool calls, hooks the CLI cancelled as the run ended, and the
+  CLI's notice that claude.ai connectors are off while an API key is set (always so here, so not an error).
 - `off`: assistant text and tool calls only.
 
 ## Choosing a model
