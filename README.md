@@ -41,8 +41,10 @@ panel total. The key is redacted from anything the CLI prints.
 - **Auto-allow reads** lets Read, Glob, Grep, LS and TodoWrite run without asking, but only inside the
   working folder and the extra folders. Reads elsewhere still ask.
 - **auto-accept file edits** allows edits only inside those same folders.
-- **Always allow** is offered for other tools for the rest of the conversation, but not for file
-  writes/edits or web tools. Shell commands can be approved by their first two words (simple commands
+- **Always allow** is offered for other tools and is remembered for the working folder, across
+  conversations and restarts. It is not offered for file writes/edits, web tools, subagents (Agent),
+  workflows or MCP tools: those ask every time. Answering one card with Always also answers the
+  waiting cards the new rule covers. Shell commands can be approved by their first two words (simple commands
   only). Active allows and saved prefixes are listed under the toolbar; click × to remove one.
 
 ## Choosing a model

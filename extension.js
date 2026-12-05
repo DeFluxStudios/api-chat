@@ -6,6 +6,7 @@ const cp = require('child_process');
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
+const allowStore = require('./allows.js');
 const http = require('http');
 const crypto = require('crypto');
 
@@ -13,6 +14,7 @@ const KEY = 'apiChat.anthropicKey';
 const PREFS = 'apiChat.prefs';
 const CONVS = 'apiChat.conversations';
 const CTX = 'apiChat.context'; // { [folderPath]: text }
+const ALLOWS = 'apiChat.allows'; // { [folder]: { tools, prefixes } }, see allows.js
 const READ_TOOLS = ['Read', 'Glob', 'Grep', 'LS', 'TodoWrite'];
 const SHELL = new Set(['Bash', 'PowerShell']);
 const EDIT_TOOLS = new Set(['Edit', 'MultiEdit', 'Write', 'NotebookEdit']);
@@ -51,6 +53,7 @@ function usageLine(r) {
 }
 // tools that never get an "Always allow": each call changes files or reaches the network
 const NO_ALWAYS = new Set([...EDIT_TOOLS, 'WebFetch', 'WebSearch']);
+const canAlways = (name) => !NO_ALWAYS.has(name) && !allowStore.neverAlways(name);
 const cfg = () => vscode.workspace.getConfiguration('apiChat');
 const redactor = (key) => (t) => (key ? String(t).split(key).join('[redacted]') : String(t));
 // CLI project folder name for a working folder (~/.claude/projects/<slug>)
@@ -204,14 +207,29 @@ function openPanel(ctx) {
   const token = crypto.randomBytes(24).toString('hex');
   const pending = new Map();
   let run = { mode: 'default', autoReads: false, roots: [] }; // settings of the run in progress
-  const alwaysAllow = new Set();   // non-shell tool names approved for this conversation
-  let prefixes = new Set();        // shell command prefixes approved for this conversation
+  // "Always" rules belong to the working folder (allowCwd) and are saved, so they hold across
+  // conversations and restarts until removed in the panel
+  let alwaysAllow = new Set();     // non-shell tool names approved in this folder
+  let prefixes = new Set();        // shell command prefixes approved in this folder
+  let allowCwd = '';
   const subTools = new Set(); // tool_use ids issued inside a subagent
   const sendAllows = () => post({ type: 'allows', tools: [...alwaysAllow], prefixes: [...prefixes] });
-  const persistPrefixes = () => {
-    if (!sessionId) return;
-    const list = convs(); const c = list.find((x) => x.id === sessionId);
-    if (c) { c.prefixes = [...prefixes]; saveConvs(list); }
+  const loadAllows = (cwd) => {
+    allowCwd = cwd; ({ tools: alwaysAllow, prefixes } = allowStore.load(g.get(ALLOWS, {}), cwd)); sendAllows();
+  };
+  // The saved store is the one truth: a change is applied to it (not written from this panel's copy)
+  // and the panel's copy is read back from it, so panels open on the same folder cannot undo each other
+  const changeAllows = (edit) => {
+    const next = allowStore.change(g.get(ALLOWS, {}), allowCwd, edit);
+    ({ tools: alwaysAllow, prefixes } = allowStore.load(next, allowCwd)); sendAllows();
+    return g.update(ALLOWS, next);
+  };
+  // after a new "Always", answer the cards already waiting that the new rule covers
+  const sweepPending = () => {
+    for (const [id, f] of pending) {
+      const covered = f.isShell ? [...prefixes].some((p) => prefixMatches(f.cmd, p)) : alwaysAllow.has(f.tool);
+      if (covered) { pending.delete(id); f.done('allow'); post({ type: 'answered', id }); }
+    }
   };
   const server = http.createServer((req, res) => {
     if (req.method !== 'POST' || req.url !== '/ask' || req.headers['x-token'] !== token) {
@@ -226,6 +244,8 @@ function openPanel(ctx) {
         : { behavior: 'allow', updatedInput: a.input }));
       const isShell = SHELL.has(a.tool_name);
       const cmd = isShell && a.input ? a.input.command : null;
+      // read the folder's rules again, in case another panel removed one while this run was going
+      if (allowCwd) loadAllows(allowCwd);
       if (!isShell && alwaysAllow.has(a.tool_name)) return reply('allow');
       // honor the panel's own settings when the CLI still asks (e.g. a path outside its folders)
       const fp = a.input && (a.input.file_path || a.input.notebook_path || a.input.path);
@@ -236,12 +256,13 @@ function openPanel(ctx) {
       if (isShell) for (const p of prefixes) if (prefixMatches(cmd, p)) return reply('allow');
       const prefix = isShell ? shellPrefix(cmd) : null;
       const id = crypto.randomBytes(8).toString('hex');
-      pending.set(id, (decision) => {
-        if (decision === 'always' && !isShell && !NO_ALWAYS.has(a.tool_name)) { alwaysAllow.add(a.tool_name); sendAllows(); }
-        if (decision === 'prefix' && prefix) { prefixes.add(prefix); persistPrefixes(); sendAllows(); }
+      pending.set(id, { tool: a.tool_name, isShell, cmd, done: (decision) => {
+        const added = (decision === 'always' && !isShell && canAlways(a.tool_name)) || (decision === 'prefix' && !!prefix);
+        if (added) changeAllows(isShell ? { addPrefixes: [prefix] } : { addTools: [a.tool_name] });
         reply(decision === 'deny' ? 'deny' : 'allow');
-      });
-      post({ type: 'ask', id, tool: a.tool_name, shell: isShell, prefix, always: !isShell && !NO_ALWAYS.has(a.tool_name), sub: subTools.has(a.tool_use_id), input: JSON.stringify(a.input, null, 2).slice(0, 4000) });
+        if (added) sweepPending();
+      } });
+      post({ type: 'ask', id, tool: a.tool_name, shell: isShell, prefix, always: !isShell && canAlways(a.tool_name), sub: subTools.has(a.tool_use_id), input: JSON.stringify(a.input, null, 2).slice(0, 4000) });
     });
   });
   server.listen(0, '127.0.0.1');
@@ -250,21 +271,19 @@ function openPanel(ctx) {
   const mcpFile = path.join(ctx.globalStorageUri.fsPath, 'mcp-' + crypto.randomBytes(6).toString('hex') + '.json');
   fs.mkdirSync(path.dirname(mcpFile), { recursive: true });
 
-  const denyAll = () => { for (const f of pending.values()) f('deny'); pending.clear(); };
-  const resetConv = () => { sessionId = null; panel.title = 'API Chat'; alwaysAllow.clear(); prefixes = new Set(); subTools.clear(); sendAllows(); };
+  const denyAll = () => { const waiting = [...pending.values()]; pending.clear(); for (const f of waiting) f.done('deny'); };
+  const resetConv = () => { sessionId = null; panel.title = 'API Chat'; subTools.clear(); };
   const busyMsg = () => post({ type: 'sys', text: 'Still running; press Stop first.' });
 
   panel.webview.onDidReceiveMessage(async (m) => {
-    if (m.type === 'answer') { const f = pending.get(m.id); if (f) { pending.delete(m.id); f(m.decision); } return; }
-    if (m.type === 'ready') { sendInit(); sendAllows(); return; }
+    if (m.type === 'answer') { const f = pending.get(m.id); if (f) { pending.delete(m.id); f.done(m.decision); } return; }
+    if (m.type === 'ready') { sendInit(); if (!proc) loadAllows(Object.assign({}, prefs, g.get(PREFS, {})).cwd); else sendAllows(); return; }
     if (m.type === 'removeAllow') {
-      if (m.tool) alwaysAllow.delete(m.tool);
-      if (m.prefix) { prefixes.delete(m.prefix); persistPrefixes(); }
-      sendAllows(); return;
+      changeAllows({ removeTools: m.tool ? [m.tool] : [], removePrefixes: m.prefix ? [m.prefix] : [] }); return;
     }
     if (m.type === 'stop') { denyAll(); if (proc) proc.kill(); return; }
     if (m.type === 'prefs') { await g.update(PREFS, Object.assign({}, g.get(PREFS, {}), m.prefs)); return; }
-    if (m.type === 'getContext') { post({ type: 'context', text: ctxFor(m.cwd) }); return; }
+    if (m.type === 'getContext') { post({ type: 'context', text: ctxFor(m.cwd) }); if (!proc) loadAllows(m.cwd); return; }
     if (m.type === 'setContext') {
       const all = Object.assign({}, g.get(CTX, {}));
       if (m.text && m.text.trim()) all[m.cwd] = m.text; else delete all[m.cwd];
@@ -274,7 +293,12 @@ function openPanel(ctx) {
     if (m.type === 'pick') {
       if (proc) return busyMsg();
       const c = convs().find((x) => x.id === m.id); if (!c) return;
-      resetConv(); sessionId = c.id; prefixes = new Set(c.prefixes || []); sendAllows();
+      resetConv(); sessionId = c.id; loadAllows(c.cwd);
+      // prefixes saved with a conversation by earlier versions move to its folder, once
+      if (c.prefixes && c.prefixes.length) {
+        changeAllows({ addPrefixes: c.prefixes });
+        const list = convs(); const old = list.find((x) => x.id === c.id); if (old) { delete old.prefixes; saveConvs(list); }
+      }
       post({ type: 'clear' });
       const f = findTranscript(c.cwd, c.id);
       if (!f) post({ type: 'sys', text: 'Transcript not found; the conversation will still resume.' });
@@ -291,6 +315,7 @@ function openPanel(ctx) {
     }
     if (m.type !== 'send') return;
     if (proc) { busyMsg(); return; }
+    loadAllows(m.cwd);
     const key = await getKey(ctx, false);
     if (!key) { post({ type: 'sys', text: 'No API key set.' }); return; }
 
@@ -340,7 +365,7 @@ function openPanel(ctx) {
       if (!sessionId) return;
       const list = convs(); let c = list.find((x) => x.id === sessionId);
       if (!c) { c = { id: sessionId, title: firstPrompt.replace(/\s+/g, ' ').trim().slice(0, 60), cwd: runCwd, model: runModel, updated: Date.now(), cost: 0 }; list.push(c); }
-      c.updated = Date.now(); c.model = runModel; c.cost = (c.cost || 0) + (cost || 0); c.prefixes = [...prefixes];
+      c.updated = Date.now(); c.model = runModel; c.cost = (c.cost || 0) + (cost || 0);
       saveConvs(list); sendConvs(); panel.title = 'API Chat: ' + c.title;
     };
 
