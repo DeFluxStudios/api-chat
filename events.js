@@ -26,6 +26,8 @@ function hookDecision(stdout) {
 
 function hookRows(ev, all) {
   const decision = hookDecision(ev.stdout);
+  // a hook the CLI stopped itself (the run was ending) did not fail and did not block
+  if (decision === null && ev.outcome === 'cancelled') return all ? [{ type: 'evt', text: `Hook ${ev.hook_event || ''}: cancelled` }] : [];
   const failed = (ev.outcome && ev.outcome !== 'success') || (typeof ev.exit_code === 'number' && ev.exit_code !== 0);
   if (decision === null && !failed && !all) return [];
   const blocked = decision !== null || ev.outcome === 'blocking';
@@ -93,4 +95,17 @@ function denialRows(result, level) {
   return [{ type: 'warn', text: 'Denied in this run: ' + [...count].map(([n, c]) => (c > 1 ? `${n} x${c}` : n)).join(', ') }];
 }
 
-module.exports = { eventLevel, eventArgs, eventRows, denialRows };
+// Rows for a chunk of the CLI's stderr. The CLI says on every run with an API key that claude.ai
+// connectors are off; in this panel that is always so and nothing is wrong, so it is shown only at "all".
+const NOTICE = /^.*claude\.ai connectors are disabled because .*$/gm;
+function stderrRows(text, level) {
+  const s = String(text || '');
+  const notices = s.match(NOTICE);
+  if (!notices) return [{ type: 'err', text: s }];
+  const rows = eventLevel(level) === 'all' ? notices.map((n) => ({ type: 'evt', text: 'CLI notice: ' + clip(n.replace(/^[^A-Za-z]+/, ''), 300) })) : [];
+  const rest = s.replace(NOTICE, '').trim();
+  if (rest) rows.push({ type: 'err', text: rest });
+  return rows;
+}
+
+module.exports = { eventLevel, eventArgs, eventRows, denialRows, stderrRows };
