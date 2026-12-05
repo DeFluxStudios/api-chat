@@ -54,6 +54,18 @@ panel total. The key is redacted from anything the CLI prints.
   waiting cards the new rule covers. Shell commands can be approved by their first two words (simple commands
   only). Active allows and saved prefixes are listed under the toolbar; click × to remove one.
 
+## Events in the panel
+
+Besides the assistant's text and tool calls, the panel shows what the CLI reports about the run
+(`apiChat.showEvents`):
+
+- `problems` (default): a hook that blocked or failed, with its message; an MCP server that did not
+  start; API retries; conversation compaction; and, when the run ends, the tool calls that were
+  denied, including ones refused by a settings rule or a hook without a card in the panel.
+- `all`: also every hook result, a line saying what loaded at the start of the run (model, mode,
+  tools, MCP servers, CLI version) and failed tool calls.
+- `off`: assistant text and tool calls only.
+
 ## Choosing a model
 
 - **Sonnet 5.5** (default): most work.
@@ -79,6 +91,7 @@ The Batch API (50% off, results arrive asynchronously) is for bulk jobs run by a
 | `apiChat.advisorModel` | `claude-opus-5-5` | Model the advisor runs on. |
 | `apiChat.maxBudgetUsd` | `2` | Most a single run may spend, in USD. The panel's Budget field overrides it; `0` means no cap. |
 | `apiChat.backgroundWaitCeilingMs` | `0` | How long a run waits for background tasks (subagents, long commands) before exiting. `0` waits however long they take. |
+| `apiChat.showEvents` | `problems` | CLI events shown in the panel: `off`, `problems` or `all`. See Events in the panel. |
 
 ## License
 
