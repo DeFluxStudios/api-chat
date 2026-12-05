@@ -43,6 +43,9 @@
   #allows[hidden] { display: none; }
   .chip { display: inline-flex; gap: 4px; align-items: center; padding: 1px 4px; border: 1px solid var(--vscode-panel-border); border-radius: 3px; font-family: var(--vscode-editor-font-family); }
   .chip button { padding: 0 5px; }
+  #hint { padding: 2px 8px; font-size: 0.85em; opacity: 0.85; }
+  #hint:empty { display: none; }
+  #hint .warn { color: var(--vscode-editorWarning-foreground, var(--vscode-errorForeground)); }
 </style></head>
 <body>
 <div class="bar">
@@ -77,6 +80,7 @@
   </select>
   <label title="Read, Glob, Grep, LS and TodoWrite never prompt. Shell commands always ask."><input type="checkbox" id="autoReads">Auto-allow reads</label>
   <label title="Prefix the prompt with 'ultracode:' to opt into multi-agent workflows"><input type="checkbox" id="ultracode">Ultracode</label>
+  <label title="Keep this conversation's prompt cache for 1 hour, not 5 minutes. Writing to it costs more (2x input, not 1.25x), and coming back after a pause costs far less."><input type="checkbox" id="longCache">Long cache</label>
 </div>
 <div class="bar">
   <input id="cwd" title="Working folder" placeholder="Working folder">
@@ -90,6 +94,7 @@
 <div id="log"></div>
 <div id="status" hidden></div>
 <div id="asks"></div>
+<div id="hint"></div>
 <div id="in">
   <textarea id="text" placeholder="Prompt (Ctrl+Enter to send)"></textarea>
   <div class="col"><button id="send">Send</button><button id="stop" class="sec" disabled>Stop</button></div>
@@ -108,9 +113,9 @@
     el.prepend(b);
   }
   const prefs = () => ({ model: $('model').value, effort: $('effort').value, mode: $('mode').value, advisor: $('advisor').checked, advisorModel: $('advisorModel').value, autoReads: $('autoReads').checked,
-    ultracode: $('ultracode').checked, cwd: $('cwd').value, extraDirs: $('extra').value });
+    ultracode: $('ultracode').checked, longCache: $('longCache').checked, cwd: $('cwd').value, extraDirs: $('extra').value });
   const savePrefs = () => vs.postMessage({ type: 'prefs', prefs: prefs() });
-  for (const id of ['model', 'advisor', 'advisorModel', 'effort', 'mode', 'autoReads', 'ultracode', 'extra']) $(id).addEventListener('change', savePrefs);
+  for (const id of ['model', 'advisor', 'advisorModel', 'effort', 'mode', 'autoReads', 'ultracode', 'longCache', 'extra']) $(id).addEventListener('change', savePrefs);
   $('cwd').addEventListener('change', () => { savePrefs(); vs.postMessage({ type: 'getContext', cwd: $('cwd').value }); });
   let ctxTimer;
   const saveCtx = () => { clearTimeout(ctxTimer); vs.postMessage({ type: 'setContext', cwd: $('cwd').value, text: $('ctx').value }); };
@@ -168,6 +173,18 @@
   $('stop').onclick = () => vs.postMessage({ type: 'stop' });
   $('new').onclick = () => vs.postMessage({ type: 'new' });
   $('text').addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.ctrlKey) send(); });
+  // cost guard: settings changed since the conversation started, and the state of its prompt cache
+  let guard = { notes: [], cache: null };
+  function hint() {
+    const box = $('hint'); box.textContent = '';
+    const line = (text, warn) => { const d = document.createElement('div'); d.textContent = text; if (warn) d.className = 'warn'; box.appendChild(d); };
+    for (const t of guard.notes) line(t, true);
+    const c = guard.cache; if (!c) return;
+    const left = c.until - Date.now();
+    if (left <= 0) line(c.cold, true);
+    else line('Cache warm for ' + (left >= 60000 ? Math.ceil(left / 60000) + ' min' : Math.ceil(left / 1000) + ' s') + ' more.');
+  }
+  setInterval(hint, 5000);
   let runStart = 0, lastAct = 0, tick = null;
   const fmt = (ms) => { const t = Math.floor(ms / 1000); return Math.floor(t / 60) + 'm ' + String(t % 60).padStart(2, '0') + 's'; };
   function status() {
@@ -181,11 +198,12 @@
       const p = m.prefs;
       $('model').value = p.model; $('effort').value = p.effort; $('mode').value = p.mode;
       $('advisor').checked = p.advisor !== false; $('advisorModel').value = p.advisorModel || 'claude-opus-5-5';
-      $('autoReads').checked = !!p.autoReads; $('ultracode').checked = !!p.ultracode;
+      $('autoReads').checked = !!p.autoReads; $('ultracode').checked = !!p.ultracode; $('longCache').checked = p.longCache !== false;
       $('cwd').value = p.cwd; $('extra').value = p.extraDirs || ''; setCtx(m.context);
     }
     else if (m.type === 'convs') convs(m.list, m.current);
     else if (m.type === 'allows') allows(m);
+    else if (m.type === 'guard') { guard = m; hint(); }
     else if (m.type === 'context') setCtx(m.text);
     else if (m.type === 'resumed') { if (m.cwd) $('cwd').value = m.cwd; if (m.model) $('model').value = m.model; setCtx(m.context); savePrefs(); }
     else if (m.type === 'clear') $('log').textContent = '';

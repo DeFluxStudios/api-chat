@@ -60,6 +60,29 @@ The CLI caches repeated context (system prompt, tools, conversation) automatical
 
 The Batch API (50% off, results arrive asynchronously) is for bulk jobs run by a script, not for this chat panel.
 
+## Cost guard
+
+A conversation is sent to the model again on every step, and the prompt cache is what keeps that cheap.
+These settings keep the cache from being paid for twice.
+
+- **Long cache** asks for a 1-hour prompt cache for the conversation. With an API key the CLI's cache
+  lasts 5 minutes, so a send after a short pause writes the whole conversation to the cache again. A
+  1-hour write costs 2x the input price, not 1.25x; a read costs a tenth or less. Leave it on unless
+  every send follows the last within five minutes.
+- The line above the prompt says how long the cache stays warm. Once it has expired, the line gives
+  the size and estimated cost of the next send.
+- **Changing the model** inside a conversation makes the next send read everything at full price,
+  because each model has its own cache. The panel warns before you send. Changing Effort is free on
+  the current models.
+- **Advisor, Auto-allow reads and the folder context** are part of the system prompt. A resumed
+  conversation keeps the prompt it started with, so the panel says when a change will wait for a new
+  conversation.
+- After each run the panel shows how the cache writes split between 1 hour and 5 minutes, flags a
+  resumed run that read nothing from the cache, and from the second run gives the conversation's
+  total cost and cache share.
+- When the context passes `apiChat.contextNudgeTokens`, the panel suggests a new conversation for the
+  next task.
+
 ## Settings
 
 | Setting | Default | Meaning |
@@ -69,6 +92,9 @@ The Batch API (50% off, results arrive asynchronously) is for bulk jobs run by a
 | `apiChat.advisor` | `true` | Give the run a read-only advisor agent. |
 | `apiChat.advisorModel` | `claude-opus-5-5` | Model the advisor runs on. |
 | `apiChat.backgroundWaitCeilingMs` | `0` | How long a run waits for background tasks (subagents, long commands) before exiting. `0` waits however long they take. |
+| `apiChat.longCache` | `true` | Ask for a 1-hour prompt cache for the main conversation. The panel's Long cache box overrides it. |
+| `apiChat.subagentModel` | empty | Model for subagents and workflow agents that do not name one. Empty leaves the choice to the CLI. |
+| `apiChat.contextNudgeTokens` | `100000` | Context size at which the panel suggests a new conversation. `0` turns it off. |
 
 ## License
 

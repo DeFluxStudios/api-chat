@@ -8,6 +8,7 @@ const path = require('path');
 const os = require('os');
 const http = require('http');
 const crypto = require('crypto');
+const cost = require('./cost');
 
 const KEY = 'apiChat.anthropicKey';
 const PREFS = 'apiChat.prefs';
@@ -154,6 +155,16 @@ function openPanel(ctx) {
   const saveConvs = (list) => g.update(CONVS, list);
   const sendConvs = () => post({ type: 'convs', list: convs().slice().sort((a, b) => b.updated - a.updated), current: sessionId });
   const ctxFor = (cwd) => (g.get(CTX, {})[cwd] || '');
+  // Cost guard: what the open conversation was started with, and when its cache runs out.
+  const conv = () => (sessionId ? convs().find((x) => x.id === sessionId) : null);
+  const guardCur = (p) => ({ model: p.model, advisor: p.advisor !== false, advisorModel: p.advisorModel, autoReads: !!p.autoReads, context: ctxFor(p.cwd).trim() });
+  const sendGuard = () => {
+    const c = conv(), p = Object.assign({}, prefs, g.get(PREFS, {}));
+    const long = p.longCache !== false;
+    const base = c ? (c.base || { model: c.model }) : null;
+    post({ type: 'guard', notes: cost.guardNotes(base, guardCur(p), c ? c.ctx || 0 : 0, long),
+      cache: c ? cost.cacheState({ lastAt: c.lastAt, tokens: c.ctx, model: c.model, longCache: c.longCache !== false }) : null });
+  };
 
   // Pick up print-mode (sdk-cli) sessions the CLI saved on disk that the list doesn't know about,
   // e.g. runs from before an extension reload. Only the workspace folders' own projects are read,
@@ -195,7 +206,7 @@ function openPanel(ctx) {
   importTranscripts();
 
   const prefs = Object.assign({ model: String(cfg().get('defaultModel', 'claude-sonnet-5-5')),
-    advisor: cfg().get('advisor', true) !== false, advisorModel: String(cfg().get('advisorModel', 'claude-opus-5-5')), effort: 'high', mode: 'default', autoReads: true, ultracode: false,
+    advisor: cfg().get('advisor', true) !== false, advisorModel: String(cfg().get('advisorModel', 'claude-opus-5-5')), effort: 'high', mode: 'default', autoReads: true, ultracode: false, longCache: cfg().get('longCache', true) !== false,
     cwd: ws ? ws[0].uri.fsPath : os.homedir(), extraDirs: '' }, g.get(PREFS, {}));
   const sendInit = () => { post({ type: 'init', prefs: Object.assign({}, prefs, g.get(PREFS, {})), context: ctxFor(Object.assign({}, prefs, g.get(PREFS, {})).cwd) }); sendConvs(); };
   sendInit();
@@ -256,21 +267,21 @@ function openPanel(ctx) {
 
   panel.webview.onDidReceiveMessage(async (m) => {
     if (m.type === 'answer') { const f = pending.get(m.id); if (f) { pending.delete(m.id); f(m.decision); } return; }
-    if (m.type === 'ready') { sendInit(); sendAllows(); return; }
+    if (m.type === 'ready') { sendInit(); sendAllows(); sendGuard(); return; }
     if (m.type === 'removeAllow') {
       if (m.tool) alwaysAllow.delete(m.tool);
       if (m.prefix) { prefixes.delete(m.prefix); persistPrefixes(); }
       sendAllows(); return;
     }
     if (m.type === 'stop') { denyAll(); if (proc) proc.kill(); return; }
-    if (m.type === 'prefs') { await g.update(PREFS, Object.assign({}, g.get(PREFS, {}), m.prefs)); return; }
+    if (m.type === 'prefs') { await g.update(PREFS, Object.assign({}, g.get(PREFS, {}), m.prefs)); sendGuard(); return; }
     if (m.type === 'getContext') { post({ type: 'context', text: ctxFor(m.cwd) }); return; }
     if (m.type === 'setContext') {
       const all = Object.assign({}, g.get(CTX, {}));
       if (m.text && m.text.trim()) all[m.cwd] = m.text; else delete all[m.cwd];
-      await g.update(CTX, all); return;
+      await g.update(CTX, all); sendGuard(); return;
     }
-    if (m.type === 'new') { if (proc) return busyMsg(); resetConv(); post({ type: 'clear' }); post({ type: 'sys', text: 'New conversation.' }); sendConvs(); return; }
+    if (m.type === 'new') { if (proc) return busyMsg(); resetConv(); post({ type: 'clear' }); post({ type: 'sys', text: 'New conversation.' }); sendConvs(); sendGuard(); return; }
     if (m.type === 'pick') {
       if (proc) return busyMsg();
       const c = convs().find((x) => x.id === m.id); if (!c) return;
@@ -281,7 +292,7 @@ function openPanel(ctx) {
       else for (const h of readHistory(f)) post(h);
       panel.title = 'API Chat: ' + c.title; post({ type: 'resumed', cwd: c.cwd, model: c.model, context: ctxFor(c.cwd) });
       post({ type: 'sys', text: `Resuming "${c.title}"` + (c.cost ? ` · spent so far $${c.cost.toFixed(3)}` : '') });
-      sendConvs(); return;
+      sendConvs(); sendGuard(); return;
     }
     if (m.type === 'delete') {
       if (proc && m.id === sessionId) return busyMsg();
@@ -319,11 +330,19 @@ function openPanel(ctx) {
     // wait for background tasks (subagents, long commands) up to apiChat.backgroundWaitCeilingMs;
     // the default 0 means however long they take, so print mode doesn't exit and stop the run partway
     const ceiling = Number(cfg().get('backgroundWaitCeilingMs', 0));
-    const env = { ...process.env, ANTHROPIC_API_KEY: key,
+    const longCache = m.longCache !== false;
+    const env = { ...process.env, ...cost.costEnv({ longCache, subagentModel: String(cfg().get('subagentModel', '') || '') }), ANTHROPIC_API_KEY: key,
       CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS: String(Number.isFinite(ceiling) && ceiling > 0 ? Math.floor(ceiling) : 0) };
     const redact = redactor(key);
     delete env.CLAUDE_CODE_OAUTH_TOKEN;
     const firstPrompt = m.text, runCwd = m.cwd, runModel = m.model;
+    const resumed = !!sessionId, before = conv();
+    const runBase = guardCur(m);
+    if (before) {
+      for (const t of cost.guardNotes(before.base || { model: before.model }, runBase, before.ctx || 0, longCache)) post({ type: 'sys', text: t });
+      const cs = cost.cacheState({ lastAt: before.lastAt, tokens: before.ctx, model: before.model, longCache: before.longCache !== false });
+      if (cs && Date.now() > cs.until) post({ type: 'sys', text: cs.cold });
+    }
     run = { mode, autoReads: !!m.autoReads,
       roots: [m.cwd, ...String(m.extraDirs || '').split(';').map((x) => x.trim()).filter(Boolean)] };
     const exe = findClaude();
@@ -339,12 +358,12 @@ function openPanel(ctx) {
     const touchConv = (cost) => {
       if (!sessionId) return;
       const list = convs(); let c = list.find((x) => x.id === sessionId);
-      if (!c) { c = { id: sessionId, title: firstPrompt.replace(/\s+/g, ' ').trim().slice(0, 60), cwd: runCwd, model: runModel, updated: Date.now(), cost: 0 }; list.push(c); }
+      if (!c) { c = { id: sessionId, title: firstPrompt.replace(/\s+/g, ' ').trim().slice(0, 60), cwd: runCwd, model: runModel, updated: Date.now(), cost: 0, base: runBase }; list.push(c); }
       c.updated = Date.now(); c.model = runModel; c.cost = (c.cost || 0) + (cost || 0); c.prefixes = [...prefixes];
       saveConvs(list); sendConvs(); panel.title = 'API Chat: ' + c.title;
     };
 
-    let buf = '', registered = false, runResult = null;
+    let buf = '', registered = false, runResult = null, lastCtx = 0;
     proc.stdout.on('data', (d) => {
       buf += redact(d.toString());
       let i;
@@ -355,6 +374,7 @@ function openPanel(ctx) {
         if (ev.session_id) { sessionId = ev.session_id; if (!registered) { registered = true; touchConv(0); } }
         const sub = !!ev.parent_tool_use_id;
         if (ev.type === 'assistant') {
+          if (!sub && ev.message.usage) lastCtx = cost.contextTokens(ev.message.usage) || lastCtx;
           for (const c of ev.message.content || []) {
             if (c.type === 'text') post({ type: 'text', text: c.text, sub });
             else if (c.type === 'tool_use') {
@@ -377,6 +397,16 @@ function openPanel(ctx) {
         post({ type: 'done', final: typeof runResult.result === 'string' ? runResult.result : '',
           text: `Done (${runResult.subtype}) · this run $${cost.toFixed(3)} · panel total $${spent.toFixed(3)}` });
         post({ type: 'sys', text: usageLine(runResult) });
+        const list = convs(), c = list.find((x) => x.id === sessionId);
+        if (c) {
+          c.totals = cost.addRun(c.totals, runResult); c.lastAt = Date.now(); c.longCache = longCache;
+          if (lastCtx) c.ctx = lastCtx;
+          saveConvs(list);
+          const extra = [cost.cacheLine(runResult, resumed), c.totals.runs > 1 ? cost.totalsLine(c.totals) : '',
+            cost.contextNudge(c.ctx || 0, Number(cfg().get('contextNudgeTokens', 100000)))].filter(Boolean);
+          for (const t of extra) post({ type: 'sys', text: t });
+        }
+        sendGuard();
       }
       post({ type: 'busy', on: false });
     });
