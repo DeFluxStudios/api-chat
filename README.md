@@ -29,6 +29,7 @@ editor's extensions folder (`~/.vscode/extensions`, `~/.cursor/extensions` or
 ## Commands
 
 - **API Chat: Open** opens a chat panel (you can open more than one).
+  The **API Chat** button at the right of the status bar does the same.
 - **API Chat: Set API Key** stores or replaces the key.
 - **API Chat: Clear API Key** removes it.
 

@@ -14,8 +14,10 @@ const commands = {}, posts = [], state = new Map();
 let onMessage = null, onDispose = null;
 const vscode = {
   ViewColumn: { Beside: 2 },
+  StatusBarAlignment: { Left: 1, Right: 2 },
   commands: { registerCommand: (name, fn) => { commands[name] = fn; return { dispose() {} }; } },
   window: {
+    createStatusBarItem: () => ({ show() {}, dispose() {} }),
     showInformationMessage() {}, showInputBox: async () => undefined,
     createWebviewPanel: () => ({
       title: '', webview: { html: '', cspSource: 'x', postMessage: (m) => { posts.push(m); }, onDidReceiveMessage: (fn) => { onMessage = fn; } },
