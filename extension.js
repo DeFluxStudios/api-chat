@@ -157,13 +157,14 @@ function openPanel(ctx) {
   const ctxFor = (cwd) => (g.get(CTX, {})[cwd] || '');
   // Cost guard: what the open conversation was started with, and when its cache runs out.
   const conv = () => (sessionId ? convs().find((x) => x.id === sessionId) : null);
-  const guardCur = (p) => ({ model: p.model, advisor: p.advisor !== false, advisorModel: p.advisorModel, autoReads: !!p.autoReads, context: ctxFor(p.cwd).trim() });
+  const guardCur = (p) => ({ model: p.model, advisor: p.advisor !== false, advisorModel: p.advisorModel, autoReads: !!p.autoReads,
+    context: crypto.createHash('sha256').update(ctxFor(p.cwd).trim()).digest('hex').slice(0, 16) });
   const sendGuard = () => {
     const c = conv(), p = Object.assign({}, prefs, g.get(PREFS, {}));
     const long = p.longCache !== false;
     const base = c ? (c.base || { model: c.model }) : null;
     post({ type: 'guard', notes: costGuard.guardNotes(base, guardCur(p), c ? c.ctx || 0 : 0, long),
-      cache: c ? costGuard.cacheState({ lastAt: c.lastAt, tokens: c.ctx, model: c.model, longCache: c.longCache !== false }) : null });
+      cache: c ? costGuard.cacheState({ lastAt: c.lastAt, tokens: c.ctx, model: c.model, longCache: c.longCache !== false, nextLong: long }) : null });
   };
 
   // Pick up print-mode (sdk-cli) sessions the CLI saved on disk that the list doesn't know about,
@@ -340,7 +341,7 @@ function openPanel(ctx) {
     const runBase = guardCur(m);
     if (before) {
       for (const t of costGuard.guardNotes(before.base || { model: before.model }, runBase, before.ctx || 0, longCache)) post({ type: 'sys', text: t });
-      const cs = costGuard.cacheState({ lastAt: before.lastAt, tokens: before.ctx, model: before.model, longCache: before.longCache !== false });
+      const cs = costGuard.cacheState({ lastAt: before.lastAt, tokens: before.ctx, model: before.model, longCache: before.longCache !== false, nextLong: longCache });
       if (cs && Date.now() > cs.until) post({ type: 'sys', text: cs.cold });
     }
     run = { mode, autoReads: !!m.autoReads,
@@ -402,8 +403,9 @@ function openPanel(ctx) {
           c.totals = costGuard.addRun(c.totals, runResult); c.lastAt = Date.now(); c.longCache = longCache;
           if (lastCtx) c.ctx = lastCtx;
           saveConvs(list);
-          const extra = [costGuard.cacheLine(runResult, resumed), c.totals.runs > 1 ? costGuard.totalsLine(c.totals) : '',
-            costGuard.contextNudge(c.ctx || 0, Number(cfg().get('contextNudgeTokens', 100000)))].filter(Boolean);
+          const nudge = c.nudged ? '' : costGuard.contextNudge(c.ctx || 0, Number(cfg().get('contextNudgeTokens', 100000)));
+          if (nudge) { c.nudged = true; saveConvs(list); } // said once per conversation
+          const extra = [costGuard.cacheLine(runResult, resumed, longCache), c.totals.runs > 1 ? costGuard.totalsLine(c.totals) : '', nudge].filter(Boolean);
           for (const t of extra) post({ type: 'sys', text: t });
         }
         sendGuard();

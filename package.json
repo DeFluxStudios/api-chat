@@ -46,14 +46,14 @@
         "apiChat.longCache": {
           "type": "boolean",
           "default": true,
-          "markdownDescription": "Ask for a 1-hour prompt cache for the main conversation (`CLAUDE_CODE_PROMPT_CACHE_TTL=1h`). With an API key the CLI's cache lasts 5 minutes, so a send after a short pause pays to write the whole conversation again. A 1-hour write costs 2x input, not 1.25x. The panel's Long cache box overrides it for that panel."
+          "markdownDescription": "Ask for a 1-hour prompt cache for the main conversation (`CLAUDE_CODE_PROMPT_CACHE_TTL=1h`). With an API key the CLI's cache lasts 5 minutes, so a send after a short pause pays to write the whole conversation again. A 1-hour write costs 2x input, not 1.25x, so this costs more when every send follows the last within five minutes. The panel's Long cache box overrides it for that panel."
         },
         "apiChat.subagentModel": {
           "type": "string",
           "default": "",
           "enum": ["", "claude-sonnet-5-5", "claude-haiku-5-5", "claude-opus-5-5"],
           "enumDescriptions": ["The CLI's own choice (usually the main model)", "Sonnet 5.5", "Haiku 5.5", "Opus 5.5"],
-          "markdownDescription": "Model for subagents and workflow agents that do not name one (`CLAUDE_CODE_SUBAGENT_MODEL`). The advisor keeps its own model."
+          "markdownDescription": "Model for subagents and workflow agents that do not name one (`CLAUDE_CODE_SUBAGENT_MODEL`). The advisor keeps its own model, a model named on the call wins, and the built-in Explore and Plan agents are not changed."
         },
         "apiChat.contextNudgeTokens": {
           "type": "number",

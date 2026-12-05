@@ -63,7 +63,7 @@ The Batch API (50% off, results arrive asynchronously) is for bulk jobs run by a
 ## Cost guard
 
 A conversation is sent to the model again on every step, and the prompt cache is what keeps that cheap.
-These settings keep the cache from being paid for twice.
+These settings and notices help avoid writing the same conversation to the cache more than once.
 
 - **Long cache** asks for a 1-hour prompt cache for the conversation. With an API key the CLI's cache
   lasts 5 minutes, so a send after a short pause writes the whole conversation to the cache again. A
@@ -71,17 +71,18 @@ These settings keep the cache from being paid for twice.
   every send follows the last within five minutes.
 - The line above the prompt says how long the cache stays warm. Once it has expired, the line gives
   the size and estimated cost of the next send.
-- **Changing the model** inside a conversation makes the next send read everything at full price,
-  because each model has its own cache. The panel warns before you send. Changing Effort is free on
-  the current models.
-- **Advisor, Auto-allow reads and the folder context** are part of the system prompt. A resumed
-  conversation keeps the prompt it started with, so the panel says when a change will wait for a new
-  conversation.
-- After each run the panel shows how the cache writes split between 1 hour and 5 minutes, flags a
-  resumed run that read nothing from the cache, and from the second run gives the conversation's
-  total cost and cache share.
-- When the context passes `apiChat.contextNudgeTokens`, the panel suggests a new conversation for the
-  next task.
+- **Changing the model** inside a conversation makes the next send write everything to the new
+  model's cache, because each model has its own. The panel warns before you send. Changing Effort
+  keeps the cache on Fable 5.1, Opus 5.5, Sonnet 5.5 and Haiku 5.5 (Claude Code's prompt caching
+  documentation).
+- **Auto-allow reads and the folder context** are part of the system prompt. A resumed conversation
+  keeps the prompt it started with, so the panel says when a change will wait for a new
+  conversation. Changing the **Advisor** can re-write the cache; the panel says so.
+- After a run the panel flags a resumed run that read nothing from the cache, says when Long cache
+  is on but the CLI wrote only to the 5-minute cache, and from the second run gives the
+  conversation's total cost and cache share.
+- When the context first passes `apiChat.contextNudgeTokens`, the panel suggests a new conversation
+  for the next task.
 
 ## Settings
 
@@ -93,7 +94,7 @@ These settings keep the cache from being paid for twice.
 | `apiChat.advisorModel` | `claude-opus-5-5` | Model the advisor runs on. |
 | `apiChat.backgroundWaitCeilingMs` | `0` | How long a run waits for background tasks (subagents, long commands) before exiting. `0` waits however long they take. |
 | `apiChat.longCache` | `true` | Ask for a 1-hour prompt cache for the main conversation. The panel's Long cache box overrides it. |
-| `apiChat.subagentModel` | empty | Model for subagents and workflow agents that do not name one. Empty leaves the choice to the CLI. |
+| `apiChat.subagentModel` | empty | Model for subagents and workflow agents that do not name one. Empty leaves the choice to the CLI. The built-in Explore and Plan agents are not changed. |
 | `apiChat.contextNudgeTokens` | `100000` | Context size at which the panel suggests a new conversation. `0` turns it off. |
 
 ## License
