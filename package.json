@@ -8,7 +8,8 @@
   "repository": { "type": "git", "url": "https://github.com/tunaria/api-chat.git" },
   "engines": { "vscode": "^1.80.0" },
   "main": "./extension.js",
-  "files": ["extension.js", "permission-mcp.js", "media/", "LICENSE", "README.md"],
+  "scripts": { "test": "node test/run.js" },
+  "files": ["*.js", "media/", "LICENSE", "README.md"],
   "activationEvents": [],
   "contributes": {
     "commands": [
@@ -41,6 +42,12 @@
           "default": "claude-opus-5-5",
           "enum": ["claude-opus-5-5", "claude-fable-5-1", "claude-sonnet-5-5"],
           "markdownDescription": "Model the advisor agent runs on."
+        },
+        "apiChat.maxBudgetUsd": {
+          "type": "number",
+          "default": 2,
+          "minimum": 0,
+          "markdownDescription": "Most a single run may spend, in USD (`--max-budget-usd`). The run ends when it gets there. The panel's Budget field overrides it for that panel. `0` = no cap."
         },
         "apiChat.backgroundWaitCeilingMs": {
           "type": "number",

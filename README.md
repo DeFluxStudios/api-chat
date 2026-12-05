@@ -36,6 +36,13 @@ The key is kept in the editor's SecretStorage, never in settings or files, and i
 `ANTHROPIC_API_KEY`. All usage is billed to that key; the panel shows the cost of each run and the
 panel total. The key is redacted from anything the CLI prints.
 
+## Spend guard
+
+- **Budget** is the most one run (one send) may spend, in USD. The run ends when it gets there and
+  the panel says so. Leave the field blank to use `apiChat.maxBudgetUsd`; enter `0` for no cap.
+- **Ultracode** is the only way to run multi-agent workflows: the Workflow tool is denied unless the
+  box is ticked.
+
 ## Permissions
 
 - **Auto-allow reads** lets Read, Glob, Grep, LS and TodoWrite run without asking, but only inside the
@@ -68,6 +75,7 @@ The Batch API (50% off, results arrive asynchronously) is for bulk jobs run by a
 | `apiChat.defaultModel` | `claude-sonnet-5-5` | Model a new panel starts with. |
 | `apiChat.advisor` | `true` | Give the run a read-only advisor agent. |
 | `apiChat.advisorModel` | `claude-opus-5-5` | Model the advisor runs on. |
+| `apiChat.maxBudgetUsd` | `2` | Most a single run may spend, in USD. The panel's Budget field overrides it; `0` means no cap. |
 | `apiChat.backgroundWaitCeilingMs` | `0` | How long a run waits for background tasks (subagents, long commands) before exiting. `0` waits however long they take. |
 
 ## License

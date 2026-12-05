@@ -12,6 +12,7 @@
   label { display: inline-flex; gap: 4px; align-items: center; white-space: nowrap; font-size: 0.9em; }
   #conv { flex: 1 1 14rem; max-width: 100%; }
   #cwd, #extra { flex: 1 1 12rem; }
+  #budget { width: 6.5rem; }
   details { padding: 0 6px 6px; border-bottom: 1px solid var(--vscode-panel-border); }
   summary { cursor: pointer; font-size: 0.9em; opacity: 0.8; padding: 4px 0; }
   #ctx { width: 100%; min-height: 5em; }
@@ -76,7 +77,8 @@
     <option value="plan">plan only</option>
   </select>
   <label title="Read, Glob, Grep, LS and TodoWrite never prompt. Shell commands always ask."><input type="checkbox" id="autoReads">Auto-allow reads</label>
-  <label title="Prefix the prompt with 'ultracode:' to opt into multi-agent workflows"><input type="checkbox" id="ultracode">Ultracode</label>
+  <label title="Opt into multi-agent workflows: prefixes the prompt with 'ultracode:' and allows the Workflow tool, which is denied otherwise"><input type="checkbox" id="ultracode">Ultracode</label>
+  <input id="budget" type="number" min="0" step="0.5" title="Most this run may spend, in USD. The run ends when it gets there. Blank uses the apiChat.maxBudgetUsd setting; 0 means no cap." placeholder="Budget $">
 </div>
 <div class="bar">
   <input id="cwd" title="Working folder" placeholder="Working folder">
@@ -108,9 +110,9 @@
     el.prepend(b);
   }
   const prefs = () => ({ model: $('model').value, effort: $('effort').value, mode: $('mode').value, advisor: $('advisor').checked, advisorModel: $('advisorModel').value, autoReads: $('autoReads').checked,
-    ultracode: $('ultracode').checked, cwd: $('cwd').value, extraDirs: $('extra').value });
+    ultracode: $('ultracode').checked, budget: $('budget').value, cwd: $('cwd').value, extraDirs: $('extra').value });
   const savePrefs = () => vs.postMessage({ type: 'prefs', prefs: prefs() });
-  for (const id of ['model', 'advisor', 'advisorModel', 'effort', 'mode', 'autoReads', 'ultracode', 'extra']) $(id).addEventListener('change', savePrefs);
+  for (const id of ['model', 'advisor', 'advisorModel', 'effort', 'mode', 'autoReads', 'ultracode', 'budget', 'extra']) $(id).addEventListener('change', savePrefs);
   $('cwd').addEventListener('change', () => { savePrefs(); vs.postMessage({ type: 'getContext', cwd: $('cwd').value }); });
   let ctxTimer;
   const saveCtx = () => { clearTimeout(ctxTimer); vs.postMessage({ type: 'setContext', cwd: $('cwd').value, text: $('ctx').value }); };
@@ -182,6 +184,7 @@
       $('model').value = p.model; $('effort').value = p.effort; $('mode').value = p.mode;
       $('advisor').checked = p.advisor !== false; $('advisorModel').value = p.advisorModel || 'claude-opus-5-5';
       $('autoReads').checked = !!p.autoReads; $('ultracode').checked = !!p.ultracode;
+      $('budget').value = p.budget || ''; $('budget').placeholder = m.budgetDefault > 0 ? 'Budget $' + m.budgetDefault : 'No budget';
       $('cwd').value = p.cwd; $('extra').value = p.extraDirs || ''; setCtx(m.context);
     }
     else if (m.type === 'convs') convs(m.list, m.current);

@@ -8,6 +8,7 @@ const path = require('path');
 const os = require('os');
 const http = require('http');
 const crypto = require('crypto');
+const { budgetUsd, spendArgs, hitBudget } = require('./spend.js');
 
 const KEY = 'apiChat.anthropicKey';
 const PREFS = 'apiChat.prefs';
@@ -195,9 +196,9 @@ function openPanel(ctx) {
   importTranscripts();
 
   const prefs = Object.assign({ model: String(cfg().get('defaultModel', 'claude-sonnet-5-5')),
-    advisor: cfg().get('advisor', true) !== false, advisorModel: String(cfg().get('advisorModel', 'claude-opus-5-5')), effort: 'high', mode: 'default', autoReads: true, ultracode: false,
+    advisor: cfg().get('advisor', true) !== false, advisorModel: String(cfg().get('advisorModel', 'claude-opus-5-5')), effort: 'high', mode: 'default', autoReads: true, ultracode: false, budget: '',
     cwd: ws ? ws[0].uri.fsPath : os.homedir(), extraDirs: '' }, g.get(PREFS, {}));
-  const sendInit = () => { post({ type: 'init', prefs: Object.assign({}, prefs, g.get(PREFS, {})), context: ctxFor(Object.assign({}, prefs, g.get(PREFS, {})).cwd) }); sendConvs(); };
+  const sendInit = () => { post({ type: 'init', budgetDefault: budgetUsd('', cfg().get('maxBudgetUsd', 2)), prefs: Object.assign({}, prefs, g.get(PREFS, {})), context: ctxFor(Object.assign({}, prefs, g.get(PREFS, {})).cwd) }); sendConvs(); };
   sendInit();
 
   // Permission bridge: permission-mcp.js POSTs here; the answer comes from the panel's buttons.
@@ -305,6 +306,8 @@ function openPanel(ctx) {
       '--mcp-config', mcpFile, '--permission-prompt-tool', 'mcp__apichat__approve'];
     if (EFFORTS.has(m.effort)) args.push('--effort', m.effort);
     if (NEEDS_FALLBACK.has(m.model)) args.push('--fallback-model', FALLBACK_MODEL);
+    const budget = budgetUsd(m.budget, cfg().get('maxBudgetUsd', 2));
+    args.push(...spendArgs({ budget, ultracode: !!m.ultracode }));
     const advisorOn = m.advisor !== false;
     if (advisorOn) args.push('--agents', advisorAgents(MODELS.has(m.advisorModel) ? m.advisorModel : 'claude-opus-5-5'));
     // no --allowedTools for reads: the CLI would then allow them on any path. Reads it asks about go
@@ -377,6 +380,7 @@ function openPanel(ctx) {
         post({ type: 'done', final: typeof runResult.result === 'string' ? runResult.result : '',
           text: `Done (${runResult.subtype}) · this run $${cost.toFixed(3)} · panel total $${spent.toFixed(3)}` });
         post({ type: 'sys', text: usageLine(runResult) });
+        if (hitBudget(runResult)) post({ type: 'sys', text: `Stopped at the $${budget.toFixed(2)} budget for this run. Raise the Budget field (or apiChat.maxBudgetUsd) and send again to continue.` });
       }
       post({ type: 'busy', on: false });
     });
