@@ -18,7 +18,8 @@
       { "command": "apiChat.directAsk", "title": "API Chat: Ask About This Text or File (direct, no tools)" },
       { "command": "apiChat.directCollect", "title": "API Chat: Collect Batch Answers" },
       { "command": "apiChat.setKey", "title": "API Chat: Set API Key" },
-      { "command": "apiChat.clearKey", "title": "API Chat: Clear API Key" }
+      { "command": "apiChat.clearKey", "title": "API Chat: Clear API Key" },
+      { "command": "apiChat.reload", "title": "API Chat: Reload Extension Code" }
     ],
     "configuration": {
       "title": "API Chat",

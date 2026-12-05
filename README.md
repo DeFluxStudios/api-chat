@@ -30,6 +30,10 @@ editor's extensions folder (`~/.vscode/extensions`, `~/.cursor/extensions` or
 
 - **API Chat: Open** opens a chat panel (you can open more than one).
   The **API Chat** button at the right of the status bar does the same.
+- **API Chat: Reload Extension Code**, or the round-arrow button beside it, loads this extension's files again
+  without restarting the window: other extensions and anything they are running carry on. Open panels are closed and
+  reopened on their conversations. It refuses while a run is going. A change to `package.json` (a new palette entry or
+  setting) still needs the window restarted.
 - **API Chat: Set API Key** stores or replaces the key.
 - **API Chat: Clear API Key** removes it.
 

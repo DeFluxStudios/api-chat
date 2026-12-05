@@ -91,7 +91,40 @@ async function getKey(ctx, ask) {
   return k && k.trim();
 }
 
-function activate(ctx) {
+// Panels that are open now, so a reload can tell whether one is mid-run and reopen them afterwards.
+const panels = new Set();
+
+// Reload this extension's own code without restarting the window or any other extension.
+// The new files are loaded first; the running copy is shut down only once they have loaded.
+// Not picked up this way: package.json (command titles in the palette, settings definitions).
+function reload(ctx) {
+  if ([...panels].some((p) => p.busy())) {
+    vscode.window.showWarningMessage('API Chat: a run is still going. Press Stop or wait for it to finish, then reload.');
+    return false;
+  }
+  const root = __dirname.toLowerCase() + path.sep;
+  const own = Object.keys(require.cache).filter((k) => {
+    const low = k.toLowerCase();
+    return low.startsWith(root) && !low.slice(root.length).startsWith('node_modules' + path.sep);
+  });
+  const kept = own.map((k) => [k, require.cache[k]]);
+  for (const k of own) delete require.cache[k];
+  let fresh;
+  try { fresh = require(__filename); }
+  catch (e) {
+    for (const [k, v] of kept) require.cache[k] = v;
+    vscode.window.showErrorMessage('API Chat did not reload; the copy that was running is still in use. ' + ((e && e.message) || e));
+    return false;
+  }
+  const ids = [...panels].map((p) => p.id());
+  for (const p of [...panels]) p.panel.dispose();
+  for (const d of ctx.subscriptions.splice(0)) { try { d.dispose(); } catch { /* already gone */ } }
+  fresh.activate(ctx, ids);
+  vscode.window.setStatusBarMessage('API Chat reloaded', 4000);
+  return true;
+}
+
+function activate(ctx, reopen) {
   // The panel is otherwise reachable only from the command palette; a status bar button makes it findable.
   const button = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right, 100);
   button.text = '$(comment-discussion) API Chat';
@@ -99,6 +132,14 @@ function activate(ctx) {
   button.command = 'apiChat.open';
   button.show();
   ctx.subscriptions.push(button);
+  const again = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right, 99);
+  again.text = '$(refresh)';
+  again.tooltip = 'Reload API Chat (this extension only; the window, other extensions and their sessions keep running)';
+  again.command = 'apiChat.reload';
+  again.show();
+  ctx.subscriptions.push(again, vscode.commands.registerCommand('apiChat.reload', () => reload(ctx)));
+  // after a reload: put back the panels that were open, each on the conversation it had
+  for (const id of reopen || []) openPanel(ctx, id);
   ctx.subscriptions.push(
     vscode.commands.registerCommand('apiChat.setKey', () => getKey(ctx, true)),
     vscode.commands.registerCommand('apiChat.clearKey', async () => { await ctx.secrets.delete(KEY); vscode.window.showInformationMessage('API Chat key cleared.'); }),
@@ -154,7 +195,7 @@ function readHistory(file) {
   return out;
 }
 
-function openPanel(ctx) {
+function openPanel(ctx, resumeId) {
   const g = ctx.globalState;
   const panel = vscode.window.createWebviewPanel('apiChat', 'API Chat', vscode.ViewColumn.Beside, { enableScripts: true, retainContextWhenHidden: true });
   const nonce = crypto.randomBytes(16).toString('base64');
@@ -163,6 +204,9 @@ function openPanel(ctx) {
   const ws = vscode.workspace.workspaceFolders;
   let sessionId = null, proc = null, spent = 0;
   const post = (m) => panel.webview.postMessage(m);
+  const entry = { panel, busy: () => !!proc, id: () => sessionId };
+  panels.add(entry);
+  panel.onDidDispose(() => panels.delete(entry));
 
   const convs = () => g.get(CONVS, []);
   const saveConvs = (list) => g.update(CONVS, list);
@@ -297,7 +341,10 @@ function openPanel(ctx) {
   const resetConv = () => { sessionId = null; panel.title = 'API Chat'; subTools.clear(); };
   const busyMsg = () => post({ type: 'sys', text: 'Still running; press Stop first.' });
 
-  panel.webview.onDidReceiveMessage(async (m) => {
+  let handle = null;
+  panel.webview.onDidReceiveMessage(handle = async (m) => {
+    // reopened by a reload: once the page is up, pick the conversation this panel had
+    if (m.type === 'ready' && resumeId) { const id = resumeId; resumeId = null; setTimeout(() => handle({ type: 'pick', id }), 0); }
     if (m.type === 'answer') { const f = pending.get(m.id); if (f) { pending.delete(m.id); f.done(m.decision); } return; }
     if (m.type === 'ready') { sendInit(); if (!proc) loadAllows(Object.assign({}, prefs, g.get(PREFS, {})).cwd); else sendAllows(); sendGuard(); return; }
     if (m.type === 'removeAllow') {

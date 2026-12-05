@@ -37,8 +37,8 @@ try {
     if (k.startsWith(root) && !k.includes('node_modules') && !k.startsWith(__dirname + path.sep)) delete require.cache[k];
   }
 }
-assert.strictEqual(items.length, 1);
-const button = items[0];
+const button = items.find((i) => i.command === 'apiChat.open');
+assert.ok(button, 'one item opens a panel');
 assert.strictEqual(button.command, 'apiChat.open');
 assert.ok(registered.includes('apiChat.open'), 'the button points at a command that exists');
 assert.ok(button.text.includes('API Chat'));
