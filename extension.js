@@ -91,6 +91,7 @@ function activate(ctx) {
     vscode.commands.registerCommand('apiChat.clearKey', async () => { await ctx.secrets.delete(KEY); vscode.window.showInformationMessage('API Chat key cleared.'); }),
     vscode.commands.registerCommand('apiChat.open', () => openPanel(ctx)),
   );
+  require('./direct-commands').register(ctx, getKey);
 }
 
 // A shell command is "simple" when it has no chaining, piping, redirection or substitution,

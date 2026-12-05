@@ -60,6 +60,27 @@ The CLI caches repeated context (system prompt, tools, conversation) automatical
 
 The Batch API (50% off, results arrive asynchronously) is for bulk jobs run by a script, not for this chat panel.
 
+## Direct mode
+
+Two commands call the Messages API themselves, without the CLI. They are for one question about text
+or files you choose, with no tools, so nothing asks for permission and the workspace's hooks and
+`CLAUDE.md` do not apply. They give access to request features the CLI does not expose.
+
+- **API Chat: Ask About This Text or File** uses the selection, or the open document, or files you
+  pick, then asks for the question and whether you want the answer **Now** or as a **Batch**.
+- **Batch** costs half as much and the answer arrives within 24 hours, usually within one.
+  **API Chat: Collect Batch Answers** opens the answers that are ready.
+- The material is sent before the question with a cache breakpoint after it, so a second question
+  about the same material within the cache's lifetime reads it from the cache.
+- PDFs and images are uploaded once through the Files API and referred to by id afterwards. An
+  uploaded file can be read by any key in the same API workspace, and is removed after seven days.
+- `apiChat.directStopSequences` ends the answer at a string you choose.
+- If the model declines a request, Fable, Opus and Sonnet runs fall back to another model inside the
+  same call (not in a batch). The answer tab says which model answered.
+
+Direct mode uses the `@anthropic-ai/sdk` package. Run `npm install` in the extension folder if the
+command reports that it is missing.
+
 ## Settings
 
 | Setting | Default | Meaning |
