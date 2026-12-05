@@ -1,9 +1,11 @@
 // Cost guard: the settings and notices that keep a conversation's prompt cache from being paid for
 // twice. Kept free of the editor API so it can be tested with plain node (test/cost.test.js).
 
-// Input price in USD per million tokens. A cache write costs 1.25x input for the 5-minute cache and
-// 2x for the 1-hour cache. Only used for estimates shown in notices.
+// Input price in USD per million tokens, from the Anthropic pricing page on 2026-12-04. Only used
+// for the estimates in notices, which all say "about". A cache write costs 1.25x input for the
+// 5-minute cache and 2x for the 1-hour cache. Haiku 5.5 costs more for prompts over 100k tokens.
 const INPUT_USD = { 'claude-fable-5-1': 10, 'claude-opus-5-5': 4, 'claude-sonnet-5-5': 2, 'claude-haiku-5-5': 0.1 };
+const LARGE_PROMPT = { 'claude-haiku-5-5': { over: 100000, usd: 0.5 } };
 const WRITE_X = { short: 1.25, long: 2 };
 const TTL_MS = { short: 5 * 60000, long: 60 * 60000 };
 const SUBAGENT_MODELS = new Set(['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5']);
@@ -22,12 +24,16 @@ function costEnv({ longCache, subagentModel }) {
 const ttlMs = (longCache) => (longCache ? TTL_MS.long : TTL_MS.short);
 
 // Tokens one request carries: what the next send has to read again (from cache, or at full price).
+// It leaves out the reply that request produced, so it reads a little low.
 const contextTokens = (usage) => { const u = usage || {}; return n(u.input_tokens) + n(u.cache_read_input_tokens) + n(u.cache_creation_input_tokens); };
 
 // Estimated cost of writing `tokens` to the cache again. null when the model's price is not known.
 function rewriteUsd(tokens, model, longCache) {
-  const p = INPUT_USD[model];
-  return p === undefined ? null : (tokens / 1e6) * p * (longCache ? WRITE_X.long : WRITE_X.short);
+  let p = INPUT_USD[model];
+  if (p === undefined) return null;
+  const big = LARGE_PROMPT[model];
+  if (big && tokens > big.over) p = big.usd;
+  return (tokens / 1e6) * p * (longCache ? WRITE_X.long : WRITE_X.short);
 }
 const about = (tokens, model, longCache) => {
   const c = rewriteUsd(tokens, model, longCache);
@@ -35,11 +41,14 @@ const about = (tokens, model, longCache) => {
 };
 
 // What the panel shows above the prompt for the open conversation: when the cache runs out, and
-// what the next send costs once it has. null when there is nothing to say yet.
-function cacheState({ lastAt, tokens, model, longCache }) {
+// what the next send costs once it has. The cache lasts as long as the setting it was written with
+// (longCache); the next write is priced with the setting the next send will use (nextLong).
+// null when there is nothing to say yet.
+function cacheState({ lastAt, tokens, model, longCache, nextLong }) {
   if (!lastAt || !tokens) return null;
+  const priceLong = nextLong === undefined ? longCache : nextLong;
   return { until: lastAt + ttlMs(longCache),
-    cold: `Cache expired: the next send writes the conversation to the cache again (${about(tokens, model, longCache)}).` };
+    cold: `Cache expired: the next send writes the conversation to the cache again (${about(tokens, model, priceLong)}).` };
 }
 
 // Settings changed since the conversation started that cost money or do not take effect.
@@ -48,24 +57,25 @@ function guardNotes(base, cur, tokens, longCache) {
   const out = [];
   if (!base) return out;
   const has = (key) => base[key] !== undefined && base[key] !== cur[key];
-  if (has('model')) out.push(`Model changed (this conversation is on ${base.model}): each model has its own cache, so the next send re-reads the whole conversation at full price` + (tokens ? ` (${about(tokens, cur.model, longCache)})` : '') + '. Switch back, or press New.');
+  if (has('model')) out.push(`Model changed (this conversation is on ${base.model}): each model has its own cache, so the next send writes the whole conversation to the new model's cache` + (tokens ? ` (${about(tokens, cur.model, longCache)})` : '') + '. Switch back, or press New.');
+  if (has('advisor') || (cur.advisor && has('advisorModel'))) out.push('Advisor changed: this can re-write the cache on the next send. Switch back, or press New.');
   const late = [];
-  if (has('advisor') || (cur.advisor && has('advisorModel'))) late.push('Advisor');
   if (has('autoReads')) late.push('Auto-allow reads');
   if (has('context')) late.push('Context for this folder');
-  if (late.length) out.push(`${late.join(', ')} changed: a resumed conversation keeps the system prompt it started with, so the change may not apply until a new conversation. Press New to use it now.`);
+  if (late.length) out.push(`${late.join(' and ')} changed: a resumed conversation keeps the system prompt it started with, so the change waits for a new conversation. Press New to use it now.`);
   return out;
 }
 
-// Extra detail for the run line: how the cache writes split, and a flag when a resumed run read nothing.
-function cacheLine(result, resumed) {
+// Extra detail for the run line, only when something is off: a resumed run that read nothing from
+// the cache, or Long cache on while the CLI wrote to the 5-minute cache only.
+function cacheLine(result, resumed, longCache) {
   const u = (result && result.usage) || {};
   const cr = n(u.cache_read_input_tokens), cw = n(u.cache_creation_input_tokens);
   const c = u.cache_creation || {};
-  const parts = [];
   const h = n(c.ephemeral_1h_input_tokens), m = n(c.ephemeral_5m_input_tokens);
-  if (h || m) parts.push(`Cache writes: ${k(h)} for 1 hour, ${k(m)} for 5 minutes`);
-  if (resumed && cr === 0 && cw > 0) parts.push('Nothing was read from the cache on this run: it had expired, or the model or tools changed');
+  const parts = [];
+  if (longCache && m > 0 && h === 0) parts.push(`Long cache is on, but this run wrote ${k(m)} tokens to the 5-minute cache and none to the 1-hour cache. The setting needs Claude Code 2.1.242 or later`);
+  if (resumed && cr === 0 && cw > 0) parts.push('Nothing was read from the cache on this run: it had probably expired, or the model or tools changed');
   return parts.join(' · ');
 }
 

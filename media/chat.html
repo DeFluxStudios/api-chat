@@ -167,7 +167,7 @@
           </select></label>
         <label title="Read, Glob, Grep, LS and TodoWrite never prompt. Shell commands always ask."><input type="checkbox" id="autoReads">Auto-allow reads</label>
         <label title="Opt into multi-agent workflows: prefixes the prompt with 'ultracode:' and allows the Workflow tool, which is denied otherwise"><input type="checkbox" id="ultracode">Ultracode</label>
-        <label title="Keep this conversation's prompt cache for 1 hour, not 5 minutes. Writing to it costs more (2x input, not 1.25x), and coming back after a pause costs far less."><input type="checkbox" id="longCache">Long cache</label>
+        <label title="Keep this conversation's prompt cache for 1 hour, not 5 minutes. A cache write then costs 2x input, not 1.25x. A send 5 to 60 minutes after the last reads the cache and does not write it again."><input type="checkbox" id="longCache">Long cache</label>
       </div>
     </details>
     <span id="go"><button id="send">Send</button><button id="stop" class="sec" hidden>Stop</button></span>
@@ -350,7 +350,6 @@
   $('new').onclick = () => vs.postMessage({ type: 'new' });
   $('text').addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) send(); });
 
-  // what the run is doing now, on its Activity line
   // cost guard: settings changed since the conversation started, and the state of its prompt cache
   let guard = { notes: [], cache: null };
   function hint() {
@@ -363,6 +362,8 @@
     else line('Cache warm for ' + (left >= 60000 ? Math.ceil(left / 60000) + ' min' : Math.ceil(left / 1000) + ' s') + ' more.');
   }
   setInterval(hint, 5000);
+
+  // what the run is doing now, on its Activity line
   let runStart = 0, lastAct = 0, tick = null;
   const fmt = (ms) => { const t = Math.floor(ms / 1000); return Math.floor(t / 60) + 'm ' + String(t % 60).padStart(2, '0') + 's'; };
   function status() {
