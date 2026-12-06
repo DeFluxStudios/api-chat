@@ -10,6 +10,8 @@ const os = require('os');
 const allowStore = require('./allows.js');
 const http = require('http');
 const crypto = require('crypto');
+const permit = require('./permit.js');
+const { insideRoots } = permit;
 const { budgetUsd, spendArgs, hitBudget, budgetLine } = require('./spend.js');
 const costGuard = require('./cost');
 
@@ -18,19 +20,11 @@ const PREFS = 'apiChat.prefs';
 const CONVS = 'apiChat.conversations';
 const CTX = 'apiChat.context'; // { [folderPath]: text }
 const ALLOWS = 'apiChat.allows'; // { [folder]: { tools, prefixes } }, see allows.js
+const ALLOW_ALL = 'apiChat.allowAll'; // { [folder]: true } where Allow everything is on, see permit.js
 const READ_TOOLS = ['Read', 'Glob', 'Grep', 'LS', 'TodoWrite'];
 const SHELL = new Set(['Bash', 'PowerShell']);
 const EDIT_TOOLS = new Set(['Edit', 'MultiEdit', 'Write', 'NotebookEdit']);
-// true when p resolves inside one of roots (case-insensitive on Windows, no ".." escapes)
-function insideRoots(p, roots) {
-  const norm = (x) => { const r = path.resolve(x); return process.platform === 'win32' ? r.toLowerCase() : r; };
-  const t = norm(p);
-  return roots.some((r) => { const b = norm(r); return t === b || t.startsWith(b.endsWith(path.sep) ? b : b + path.sep); });
-}
-const CHAIN = /[;&|<>`(){}$@]/;
-const LAUNCHERS = new Set(['bash','sh','zsh','cmd','cmd.exe','powershell','powershell.exe','pwsh','pwsh.exe','node','python','python3','py','perl','ruby','iex','invoke-expression','env','xargs','sudo','start','start-process','wsl','git-bash']);
 const EFFORTS = new Set(['low', 'medium', 'high', 'xhigh', 'max']);
-const MODES = new Set(['default', 'acceptEdits', 'plan']);
 const MODELS = new Set(['claude-fable-5-1', 'claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5']);
 const FALLBACK_MODEL = 'claude-sonnet-5-5';
 const NEEDS_FALLBACK = new Set(['claude-opus-5-5', 'claude-fable-5-1']); // big models can be overloaded
@@ -148,20 +142,6 @@ function activate(ctx, reopen) {
   require('./direct-commands').register(ctx, getKey);
 }
 
-// A shell command is "simple" when it has no chaining, piping, redirection or substitution,
-// and is a single line. Only simple commands can be approved by prefix.
-const simpleWords = (cmd) => {
-  if (typeof cmd !== 'string' || CHAIN.test(cmd) || /[\r\n]/.test(cmd.trim())) return null;
-  const w = cmd.trim().split(/\s+/).filter(Boolean);
-  return w.length ? w : null;
-};
-const shellPrefix = (cmd) => {
-  const w = simpleWords(cmd);
-  if (!w || w.length < 2 || LAUNCHERS.has(w[0].toLowerCase())) return null;
-  return w.slice(0, 2).join(' ');
-};
-const prefixMatches = (cmd, prefix) => { const w = simpleWords(cmd); const p = String(prefix || '').split(' '); return !!w && p.length >= 2 && !LAUNCHERS.has(p[0].toLowerCase()) && prefix.split(' ').every((x, i) => w[i] === x); };
-
 // CLI transcript lookup: ~/.claude/projects/<slug>/<id>.jsonl
 function findTranscript(cwd, id) {
   const base = path.join(os.homedir(), '.claude', 'projects');
@@ -272,7 +252,11 @@ function openPanel(ctx, resumeId) {
   // Permission bridge: permission-mcp.js POSTs here; the answer comes from the panel's buttons.
   const token = crypto.randomBytes(24).toString('hex');
   const pending = new Map();
-  let run = { mode: 'default', autoReads: false, roots: [] }; // settings of the run in progress
+  let run = { mode: 'default', autoReads: false, allowAll: false, roots: [] }; // settings of the run in progress
+  // Allow everything, per working folder: the CLI runs in bypassPermissions mode and the bridge
+  // answers every request "allow" without a card, in case the CLI still asks
+  const allowAllFor = (cwd) => permit.allowAllOn(g.get(ALLOW_ALL, {}), cwd);
+  const sendAllowAll = (cwd) => post({ type: 'allowAll', on: allowAllFor(cwd) });
   // "Always" rules belong to the working folder (allowCwd) and are saved, so they hold across
   // conversations and restarts until removed in the panel
   let alwaysAllow = new Set();     // non-shell tool names approved in this folder
@@ -293,7 +277,7 @@ function openPanel(ctx, resumeId) {
   // after a new "Always", answer the cards already waiting that the new rule covers
   const sweepPending = () => {
     for (const [id, f] of pending) {
-      const covered = f.isShell ? [...prefixes].some((p) => prefixMatches(f.cmd, p)) : alwaysAllow.has(f.tool);
+      const covered = f.isShell ? permit.commandCovered(f.cmd, prefixes, run.roots) : alwaysAllow.has(f.tool);
       if (covered) { pending.delete(id); f.done('allow'); post({ type: 'answered', id }); }
     }
   };
@@ -312,6 +296,7 @@ function openPanel(ctx, resumeId) {
       const cmd = isShell && a.input ? a.input.command : null;
       // read the folder's rules again, in case another panel removed one while this run was going
       if (allowCwd) loadAllows(allowCwd);
+      if (run.allowAll || allowAllFor(run.roots[0])) return reply('allow');
       if (!isShell && alwaysAllow.has(a.tool_name)) return reply('allow');
       // honor the panel's own settings when the CLI still asks (e.g. a path outside its folders)
       const fp = a.input && (a.input.file_path || a.input.notebook_path || a.input.path);
@@ -319,12 +304,14 @@ function openPanel(ctx, resumeId) {
       const inRoots = (x) => x === undefined || x === '' || (typeof x === 'string' && insideRoots(path.resolve(run.roots[0] || '', x), run.roots));
       if (run.autoReads && READ_TOOLS.includes(a.tool_name) && (a.tool_name === 'TodoWrite' || inRoots(fp))) return reply('allow');
       if (run.mode === 'acceptEdits' && EDIT_TOOLS.has(a.tool_name) && typeof fp === 'string' && insideRoots(fp, run.roots)) return reply('allow');
-      if (isShell) for (const p of prefixes) if (prefixMatches(cmd, p)) return reply('allow');
-      const prefix = isShell ? shellPrefix(cmd) : null;
+      // a chained command is covered only when every part matches a saved prefix on its own
+      if (isShell && permit.commandCovered(cmd, prefixes, run.roots)) return reply('allow');
+      const newPrefixes = isShell ? permit.shellPrefixes(cmd, run.roots) : null;
+      const prefix = newPrefixes && newPrefixes.length ? newPrefixes.join(' + ') : null;
       const id = crypto.randomBytes(8).toString('hex');
       pending.set(id, { tool: a.tool_name, isShell, cmd, done: (decision) => {
         const added = (decision === 'always' && !isShell && canAlways(a.tool_name)) || (decision === 'prefix' && !!prefix);
-        if (added) changeAllows(isShell ? { addPrefixes: [prefix] } : { addTools: [a.tool_name] });
+        if (added) changeAllows(isShell ? { addPrefixes: newPrefixes } : { addTools: [a.tool_name] });
         reply(decision === 'deny' ? 'deny' : 'allow');
         if (added) sweepPending();
       } });
@@ -346,13 +333,24 @@ function openPanel(ctx, resumeId) {
     // reopened by a reload: once the page is up, pick the conversation this panel had
     if (m.type === 'ready' && resumeId) { const id = resumeId; resumeId = null; setTimeout(() => handle({ type: 'pick', id }), 0); }
     if (m.type === 'answer') { const f = pending.get(m.id); if (f) { pending.delete(m.id); f.done(m.decision); } return; }
-    if (m.type === 'ready') { sendInit(); if (!proc) loadAllows(Object.assign({}, prefs, g.get(PREFS, {})).cwd); else sendAllows(); sendGuard(); return; }
+    if (m.type === 'ready') { sendInit(); if (!proc) loadAllows(Object.assign({}, prefs, g.get(PREFS, {})).cwd); else sendAllows(); sendGuard(); sendAllowAll(Object.assign({}, prefs, g.get(PREFS, {})).cwd); return; }
+    if (m.type === 'allowAll') {
+      await g.update(ALLOW_ALL, permit.setAllowAll(g.get(ALLOW_ALL, {}), m.cwd, !!m.on));
+      sendAllowAll(m.cwd);
+      const sameFolder = !proc || permit.folderKey(m.cwd) === permit.folderKey(run.roots[0] || '');
+      if (m.on && sameFolder) {
+        // the cards already waiting are answered at once
+        const waiting = [...pending.entries()]; pending.clear();
+        for (const [id, f] of waiting) { f.done('allow'); post({ type: 'answered', id, why: 'Allow everything' }); }
+      } else if (!m.on && proc && run.allowAll) post({ type: 'sys', text: 'Allow everything is off from the next run; this run carries on without asking.' });
+      return;
+    }
     if (m.type === 'removeAllow') {
       changeAllows({ removeTools: m.tool ? [m.tool] : [], removePrefixes: m.prefix ? [m.prefix] : [] }); return;
     }
     if (m.type === 'stop') { denyAll(); if (proc) proc.kill(); return; }
     if (m.type === 'prefs') { await g.update(PREFS, Object.assign({}, g.get(PREFS, {}), m.prefs)); sendGuard(); return; }
-    if (m.type === 'getContext') { post({ type: 'context', text: ctxFor(m.cwd) }); if (!proc) loadAllows(m.cwd); return; }
+    if (m.type === 'getContext') { post({ type: 'context', text: ctxFor(m.cwd) }); if (!proc) loadAllows(m.cwd); sendAllowAll(m.cwd); return; }
     if (m.type === 'setContext') {
       const all = Object.assign({}, g.get(CTX, {}));
       if (m.text && m.text.trim()) all[m.cwd] = m.text; else delete all[m.cwd];
@@ -372,7 +370,7 @@ function openPanel(ctx, resumeId) {
       const f = findTranscript(c.cwd, c.id);
       if (!f) post({ type: 'sys', text: 'Transcript not found; the conversation will still resume.' });
       else for (const h of readHistory(f)) post(h);
-      panel.title = 'API Chat: ' + c.title; post({ type: 'resumed', cwd: c.cwd, model: c.model, context: ctxFor(c.cwd) });
+      panel.title = 'API Chat: ' + c.title; post({ type: 'resumed', cwd: c.cwd, model: c.model, context: ctxFor(c.cwd) }); sendAllowAll(c.cwd);
       post({ type: 'sys', text: `Resuming "${c.title}"` + (c.cost ? ` · spent so far $${c.cost.toFixed(3)}` : '') });
       sendConvs(); sendGuard(); return;
     }
@@ -394,8 +392,9 @@ function openPanel(ctx, resumeId) {
       env: { ELECTRON_RUN_AS_NODE: '1', API_CHAT_PORT: String(server.address().port), API_CHAT_TOKEN: token },
     } } }));
 
-    const mode = MODES.has(m.mode) ? m.mode : 'default';
-    const args = ['-p', '--output-format', 'stream-json', '--verbose', '--model', m.model, '--permission-mode', mode,
+    const mode = permit.MODES.has(m.mode) ? m.mode : 'default';
+    const allowAll = allowAllFor(m.cwd);
+    const args = ['-p', '--output-format', 'stream-json', '--verbose', '--model', m.model, '--permission-mode', permit.cliMode(mode, allowAll),
       '--mcp-config', mcpFile, '--permission-prompt-tool', 'mcp__apichat__approve'];
     if (EFFORTS.has(m.effort)) args.push('--effort', m.effort);
     if (NEEDS_FALLBACK.has(m.model)) args.push('--fallback-model', FALLBACK_MODEL);
@@ -431,7 +430,7 @@ function openPanel(ctx, resumeId) {
       const cs = costGuard.cacheState({ lastAt: before.lastAt, tokens: before.ctx, model: before.model, longCache: before.longCache !== false, nextLong: longCache });
       if (cs && Date.now() > cs.until) post({ type: 'sys', text: cs.cold });
     }
-    run = { mode, autoReads: !!m.autoReads,
+    run = { mode, autoReads: !!m.autoReads, allowAll,
       roots: [m.cwd, ...String(m.extraDirs || '').split(';').map((x) => x.trim()).filter(Boolean)] };
     const exe = findClaude();
     const spawnErr = (e) => (e && e.code === 'ENOENT'

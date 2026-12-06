@@ -130,6 +130,7 @@
   <div id="sheet">
     <label for="cwd">Folder</label><input type="text" id="cwd" title="Working folder" placeholder="Working folder">
     <label for="extra">Extra folders</label><input type="text" id="extra" title="Extra folders the agent may use (semicolon-separated)" placeholder="a;b">
+    <span class="muted">Permissions</span><label title="Kept for this working folder. Runs start in bypassPermissions mode and no permission card is shown. Hooks, the Budget and the Workflow block still apply. Unticking takes effect on the next run."><input type="checkbox" id="allowAll">Allow everything (no permission cards)</label>
     <span class="muted" id="allowsLabel" title="Rules saved for this working folder">Always allowed here</span><div id="allows" role="group" aria-labelledby="allowsLabel"></div>
     <label for="budget">Budget</label><input type="number" id="budget" min="0" step="0.5" title="Most this run may spend, in USD. The run ends when it gets there. Blank uses the apiChat.maxBudgetUsd setting; 0 means no cap." placeholder="USD">
     <label for="ctx">Context</label><textarea id="ctx" placeholder="Added to the system prompt for every run in this folder"></textarea>
@@ -155,6 +156,7 @@
       <option value="default" title="Ask for everything">Ask all</option>
       <option value="acceptEdits" title="Auto-accept file edits inside the working and extra folders">Auto edits</option>
       <option value="plan" title="Plan only">Plan only</option>
+      <option value="auto" title="The CLI's own safety check approves routine steps and asks or refuses the risky ones">Auto (Claude decides safe steps)</option>
     </select>
     <details id="more">
       <summary id="moreSum" title="Advisor, auto-allowed reads and Ultracode">More</summary>
@@ -269,6 +271,7 @@
   function where() {
     const extra = $('extra').value.split(';').filter((x) => x.trim()).length;
     const parts = [$('cwd').value || 'No working folder'];
+    if ($('allowAll').checked) parts.push('Allow everything: on');
     if (extra) parts.push(plural(extra, 'extra folder'));
     if (allowed) parts.push(allowed + ' always allowed');
     const cap = $('budget').value.trim() === '' ? budgetDefault : Number($('budget').value);
@@ -281,6 +284,8 @@
   const savePrefs = () => { where(); vs.postMessage({ type: 'prefs', prefs: prefs() }); };
   for (const id of ['model', 'advisor', 'advisorModel', 'effort', 'mode', 'autoReads', 'ultracode', 'longCache', 'budget', 'extra']) $(id).addEventListener('change', savePrefs);
   $('cwd').addEventListener('change', () => { savePrefs(); vs.postMessage({ type: 'getContext', cwd: $('cwd').value }); });
+  // Allow everything belongs to the working folder; the extension keeps it and sends it back
+  $('allowAll').addEventListener('change', () => { where(); vs.postMessage({ type: 'allowAll', cwd: $('cwd').value, on: $('allowAll').checked }); });
   let ctxTimer;
   const saveCtx = () => { clearTimeout(ctxTimer); where(); vs.postMessage({ type: 'setContext', cwd: $('cwd').value, text: $('ctx').value }); };
   $('ctx').addEventListener('input', () => { clearTimeout(ctxTimer); ctxTimer = setTimeout(saveCtx, 500); });
@@ -313,7 +318,7 @@
     r.appendChild(what); d.appendChild(r); d.appendChild(pre);
     const answer = (decision, said) => { vs.postMessage({ type: 'answer', id: m.id, decision }); cards.delete(m.id); d.remove(); show({ type: 'sys', text: said + ': ' + m.tool + (m.prefix ? ' ' + m.prefix : brief ? ' ' + brief : '') }); status(); };
     const opts = [['Allow', 'allow', '', 'Allowed', 'Allow this one request']];
-    if (m.shell) { if (m.prefix) opts.push(['Always: ' + m.prefix, 'prefix', 'sec', 'Always allowed', 'Allow this and every later simple command that starts with "' + m.prefix + '"']); }
+    if (m.shell) { if (m.prefix) opts.push(['Always: ' + m.prefix, 'prefix', 'sec', 'Always allowed', 'Allow this and every later command whose parts each start with "' + m.prefix.split(' + ').join('" or "') + '"']); }
     else if (m.always) opts.push(['Always: ' + m.tool, 'always', 'sec', 'Always allowed', 'Allow this and every later ' + m.tool + ' request']);
     opts.push(['Deny', 'deny', 'sec', 'Denied', 'Refuse this request']);
     for (const [text, dec, cls, said, title] of opts) { const b = el('button', cls, text); b.title = title; b.onclick = () => answer(dec, said); r.appendChild(b); }
@@ -409,7 +414,8 @@
     else if (m.type === 'clear') { log.textContent = ''; turn = null; }
     else if (m.type === 'busy') setBusy(!!m.on);
     else if (m.type === 'ask') ask(m);
-    else if (m.type === 'answered') { const c = cards.get(m.id); if (c) { cards.delete(m.id); c.d.remove(); show({ type: 'sys', text: 'Allowed by an Always rule: ' + c.tool }); status(); } }
+    else if (m.type === 'answered') { const c = cards.get(m.id); if (c) { cards.delete(m.id); c.d.remove(); show({ type: 'sys', text: (m.why ? 'Allowed (' + m.why + '): ' : 'Allowed by an Always rule: ') + c.tool }); status(); } }
+    else if (m.type === 'allowAll') { $('allowAll').checked = !!m.on; where(); }
     else show(m);
     if (end) toEnd();
   });
