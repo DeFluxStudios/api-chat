@@ -42,8 +42,22 @@ panel total. The key is redacted from anything the CLI prints.
   working folder and the extra folders. Reads elsewhere still ask.
 - **auto-accept file edits** allows edits only inside those same folders.
 - **Always allow** is offered for other tools for the rest of the conversation, but not for file
-  writes/edits or web tools. Shell commands can be approved by their first two words (simple commands
-  only). Active allows and saved prefixes are listed under the toolbar; click × to remove one.
+  writes/edits or web tools. Shell commands can be approved by their first two words. Active allows
+  and saved prefixes are listed under the toolbar; click × to remove one.
+- **Shell prefixes and chains**: a command chained with `&&`, `||`, `;` or `|` is allowed only when
+  every part matches a saved prefix on its own, and never when it holds `$`, backticks, brackets,
+  `<`, a lone `&`, more than one line, or a redirect to a file outside the working folders. Always on
+  a chain saves one prefix per part. `python`, `node`, `bash` and the other script launchers get a
+  script-level prefix such as `python tools/foo.py` (the script must be inside the working folders);
+  a bare launcher, `-c`, `-e`, `-m` and other inline code always ask.
+- **auto (Claude decides safe steps)** runs the CLI in its `auto` permission mode: the CLI's own safety
+  check approves routine steps; what it refuses goes back to the model as a denial, and what it cannot
+  check comes to the panel as a card.
+- **Allow everything (no permission cards)** is a tick box kept per working folder. Runs start with
+  `--permission-mode bypassPermissions` and the panel answers anything the CLI still asks with allow,
+  so no card is shown; ticking it also answers the cards already waiting. Unticking takes effect on the
+  next run. PreToolUse hooks still run and can block a call, and tools denied with `--disallowedTools`
+  stay denied. With **plan only** chosen the run stays in plan mode.
 
 ## Choosing a model
 
