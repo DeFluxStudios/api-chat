@@ -67,7 +67,7 @@ Across the changes, package.json `files` ships every root `.js` file (`*.js`) an
 
 ## Ready to install on a new machine (0.1.0)
 
-- Version 0.1.0.
+- Version 0.1.0. package.json `files` now includes `node_modules/**`, so the package carries the `@anthropic-ai/sdk` that direct mode needs (it was left out before).
 - A Build workflow tests on Windows, macOS and Linux, packages `api-chat.vsix` on every pull request, and on every merge to `main` publishes it as the latest release, so `https://github.com/tunaria/api-chat/releases/latest/download/api-chat.vsix` is always the newest build.
 - Fable 5.2 (`claude-fable-5-2`) replaces Fable 5.1 in the model and advisor lists, the fallback list and the cost estimates; a saved Fable 5.1 choice moves to 5.2.
 - The bundled Claude CLI is also looked for under `~/.antigravity/extensions`.

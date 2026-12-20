@@ -9,7 +9,7 @@
   "engines": { "vscode": "^1.80.0" },
   "main": "./extension.js",
   "scripts": { "test": "node test/run.js" },
-  "files": ["*.js", "media/", "LICENSE", "README.md"],
+  "files": ["*.js", "media/", "node_modules/**", "LICENSE", "README.md"],
   "dependencies": { "@anthropic-ai/sdk": "^1.17.0" },
   "activationEvents": ["onStartupFinished"],
   "contributes": {
