@@ -71,4 +71,4 @@ Across the changes, package.json `files` ships every root `.js` file (`*.js`) an
 - A Build workflow tests on Windows, macOS and Linux, packages `api-chat.vsix` on every pull request, and on every merge to `main` publishes it as the latest release, so `https://github.com/tunaria/api-chat/releases/latest/download/api-chat.vsix` is always the newest build.
 - Fable 5.2 (`claude-fable-5-2`) replaces Fable 5.1 in the model and advisor lists, the fallback list and the cost estimates; a saved Fable 5.1 choice moves to 5.2.
 - The bundled Claude CLI is also looked for under `~/.antigravity/extensions`.
-- A shell prefix never treats a drive-letter (`C:/x`) or UNC (`\\server`) script path as inside the working folders, on any OS (the permit test failed on macOS and Linux before).
+- On macOS and Linux a shell prefix never treats a Windows drive-letter (`C:/x`) or UNC (`\\server`) script path as inside the working folders (the permit test failed there before); Windows reads those paths as before.

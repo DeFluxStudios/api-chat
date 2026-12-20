@@ -114,10 +114,11 @@ function split(cmd) {
 }
 
 // A redirect target is fine when it discards output or names a file inside the working folders.
-// A leading ~ is the home folder to the shell, so it never counts as inside. A drive letter (C:...)
-// or UNC path (\\server) never counts either, on any OS, so the answer is the same on Windows,
-// macOS and Linux (on macOS and Linux path.resolve would read C:/x as a relative path).
-const inFolder = (f, roots) => roots.length > 0 && !f.startsWith('~') && !/^[A-Za-z]:|^[\\/]{2}/.test(f)
+// A leading ~ is the home folder to the shell, so it never counts as inside. On macOS and Linux a
+// Windows drive-letter (C:...) or UNC (\\server) path never counts either: path.resolve there would
+// read it as a relative path inside the folder. On Windows path.resolve reads both correctly.
+const windowsOnlyPath = (f) => process.platform !== 'win32' && /^[A-Za-z]:|^\\\\/.test(f);
+const inFolder = (f, roots) => roots.length > 0 && !f.startsWith('~') && !windowsOnlyPath(f)
   && insideRoots(path.resolve(roots[0], f), roots);
 const safeTarget = (t, roots) => NULL_TARGETS.has(t.toLowerCase()) || inFolder(t, roots);
 
