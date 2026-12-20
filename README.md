@@ -16,15 +16,18 @@ can be resumed; print-mode conversations the CLI saved for the open workspace fo
 
 ## Install
 
-Either package it and install the VSIX:
+Every merge to `main` publishes a ready-made package (with the SDK that direct mode needs) as the
+latest release. Download it:
 
 ```
-npx @vscode/vsce package
+https://github.com/tunaria/api-chat/releases/latest/download/api-chat.vsix
 ```
 
-then run **Extensions: Install from VSIX...** and pick the `.vsix` file. Or copy this folder into the
-editor's extensions folder (`~/.vscode/extensions`, `~/.cursor/extensions` or
-`~/.antigravity-ide/extensions`) as `tunaria.api-chat-0.0.1` and reload the window.
+then run **Extensions: Install from VSIX...** and pick `api-chat.vsix`, or from a terminal use the
+editor's command-line launcher, for example `code --install-extension api-chat.vsix` (Cursor: `cursor`,
+Antigravity: `antigravity`), and reload the window. The same file works on Windows, macOS and Linux.
+
+To build it yourself: `npm ci`, then `npx @vscode/vsce package`.
 
 ## Commands
 
@@ -105,7 +108,7 @@ Besides the assistant's text and tool calls, the panel shows what the CLI report
 
 - **Sonnet 5.5** (default): most work.
 - **Opus 5.5**: deep reasoning, hard bugs, design decisions.
-- **Fable 5.1**: long-horizon agent runs.
+- **Fable 5.2**: long-horizon agent runs.
 - **Haiku 5.5**: quick, simple tasks where speed matters.
 
 Opus and Fable runs pass `--fallback-model claude-sonnet-5-5`, so an overloaded model doesn't stop the run.
@@ -129,7 +132,7 @@ These settings and notices help avoid writing the same conversation to the cache
   the size and estimated cost of the next send.
 - **Changing the model** inside a conversation makes the next send write everything to the new
   model's cache, because each model has its own. The panel warns before you send. Changing Effort
-  keeps the cache on Fable 5.1, Opus 5.5, Sonnet 5.5 and Haiku 5.5 (Claude Code's prompt caching
+  keeps the cache on Fable 5.2, Opus 5.5, Sonnet 5.5 and Haiku 5.5 (Claude Code's prompt caching
   documentation).
 - **Auto-allow reads and the folder context** are part of the system prompt. A resumed conversation
   keeps the prompt it started with, so the panel says when a change will wait for a new
@@ -161,8 +164,8 @@ or files you choose, with no tools, so nothing asks for permission and the works
 - If the model declines a request, Fable, Opus and Sonnet runs fall back to another model inside the
   same call (not in a batch). The answer tab says which model answered.
 
-Direct mode uses the `@anthropic-ai/sdk` package. Run `npm install` in the extension folder if the
-command reports that it is missing.
+Direct mode uses the `@anthropic-ai/sdk` package, which the released `api-chat.vsix` includes. When you
+run the extension from a copied folder instead, run `npm ci` in it first.
 
 ## Settings
 

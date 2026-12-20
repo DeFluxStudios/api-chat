@@ -25,9 +25,9 @@ const READ_TOOLS = ['Read', 'Glob', 'Grep', 'LS', 'TodoWrite'];
 const SHELL = new Set(['Bash', 'PowerShell']);
 const EDIT_TOOLS = new Set(['Edit', 'MultiEdit', 'Write', 'NotebookEdit']);
 const EFFORTS = new Set(['low', 'medium', 'high', 'xhigh', 'max']);
-const MODELS = new Set(['claude-fable-5-1', 'claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5']);
+const MODELS = new Set(['claude-fable-5-2', 'claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5']);
 const FALLBACK_MODEL = 'claude-sonnet-5-5';
-const NEEDS_FALLBACK = new Set(['claude-opus-5-5', 'claude-fable-5-1']); // big models can be overloaded
+const NEEDS_FALLBACK = new Set(['claude-opus-5-5', 'claude-fable-5-2']); // big models can be overloaded
 const ADVISOR_DESC = 'Senior advisor. Consult before committing to a plan, when stuck, when a fix touched more than one file, '
   + 'for root-cause analysis and code review. Returns a short recommendation, not code edits.';
 const ADVISOR_PROMPT = 'You are a senior engineer acting as an advisor. Read the question you are given, then look at the relevant '
@@ -59,7 +59,7 @@ const slugOf = (cwd) => String(cwd || '').replace(/[^A-Za-z0-9]/g, '-');
 function findClaude() {
   const custom = String(cfg().get('claudePath') || '').trim();
   if (custom) return custom;
-  const roots = ['.antigravity-ide', '.vscode', '.vscode-insiders', '.cursor'].map((d) => path.join(os.homedir(), d, 'extensions'));
+  const roots = ['.antigravity', '.antigravity-ide', '.vscode', '.vscode-insiders', '.cursor'].map((d) => path.join(os.homedir(), d, 'extensions'));
   const hits = [];
   for (const r of roots) {
     let dirs = [];
@@ -119,6 +119,12 @@ function reload(ctx) {
 }
 
 function activate(ctx, reopen) {
+  // Fable 5.2 replaced Fable 5.1 in the model lists; move a saved 5.1 choice so the panel shows it.
+  const saved = ctx.globalState.get(PREFS, {});
+  if (saved && (saved.model === 'claude-fable-5-1' || saved.advisorModel === 'claude-fable-5-1')) {
+    const up = (x) => (x === 'claude-fable-5-1' ? 'claude-fable-5-2' : x);
+    ctx.globalState.update(PREFS, Object.assign({}, saved, { model: up(saved.model), advisorModel: up(saved.advisorModel) }));
+  }
   // The panel is otherwise reachable only from the command palette; a status bar button makes it findable.
   const button = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right, 100);
   button.text = '$(comment-discussion) API Chat';

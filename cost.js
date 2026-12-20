@@ -4,7 +4,7 @@
 // Input price in USD per million tokens, from the Anthropic pricing page on 2026-12-04. Only used
 // for the estimates in notices, which all say "about". A cache write costs 1.25x input for the
 // 5-minute cache and 2x for the 1-hour cache. Haiku 5.5 costs more for prompts over 100k tokens.
-const INPUT_USD = { 'claude-fable-5-1': 10, 'claude-opus-5-5': 4, 'claude-sonnet-5-5': 2, 'claude-haiku-5-5': 0.1 };
+const INPUT_USD = { 'claude-fable-5-2': 8, 'claude-opus-5-5': 4, 'claude-sonnet-5-5': 2, 'claude-haiku-5-5': 0.1 };
 const LARGE_PROMPT = { 'claude-haiku-5-5': { over: 100000, usd: 0.5 } };
 const WRITE_X = { short: 1.25, long: 2 };
 const TTL_MS = { short: 5 * 60000, long: 60 * 60000 };

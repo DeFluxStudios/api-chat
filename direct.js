@@ -8,7 +8,7 @@
 const MAX_TOKENS = 64000; // a cap, not a target; Now runs are streamed, so there is no timeout to fear
 const EFFORTS = new Set(['low', 'medium', 'high', 'xhigh', 'max']);
 // Models that take the server-side fallback: a declined request is re-run on another model inside the same call.
-const HAS_FALLBACK = new Set(['claude-fable-5-1', 'claude-opus-5-5', 'claude-sonnet-5-5']);
+const HAS_FALLBACK = new Set(['claude-fable-5-2', 'claude-opus-5-5', 'claude-sonnet-5-5']);
 const FALLBACK_BETA = 'server-side-fallback-2026-07-01';
 const INSTRUCTIONS = 'You answer one question about the material you are given. Work only from that material and say so '
   + 'when it does not hold the answer. Be direct: answer first, then the reasoning that supports it.';
