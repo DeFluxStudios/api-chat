@@ -8,3 +8,4 @@ Changes compared to the original API Chat (tunaria/api-chat, main at 42f11cb, ve
 - New settings `apiChat.directStopSequences`, `apiChat.directEffort` and `apiChat.directLongCache`.
 - Adds the `@anthropic-ai/sdk` dependency (with a lock file).
 - Tests against a stand-in SDK, not the live API.
+- package.json: `files` now ships every root `.js` file (`*.js`) and an `npm test` script runs `test/run.js`.
