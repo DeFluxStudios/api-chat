@@ -2,6 +2,8 @@
 
 Changes compared to the original API Chat (tunaria/api-chat, main at 42f11cb, version 0.0.2).
 
+Across the changes, package.json `files` ships every root `.js` file (`*.js`) and an `npm test` script runs `test/run.js`.
+
 ## Per-run spend cap and Workflow gate
 
 - New setting `apiChat.maxBudgetUsd` (default 2, 0 = no cap) and a Budget field in the panel, passed to the CLI as `--max-budget-usd`.
@@ -60,4 +62,5 @@ Changes compared to the original API Chat (tunaria/api-chat, main at 42f11cb, ve
 - A status bar button that opens a panel.
 - A reload button that loads the extension's own code again without restarting the window.
 - The extension now activates on startup (`onStartupFinished`) so the buttons are there.
-- Tests: reload test run in its own process.
+- New command `apiChat.reload`.
+- Tests: `test/button.test.js` and `test/reload.test.js` (the reload test runs in its own process).
