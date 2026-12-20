@@ -130,7 +130,7 @@
   <div id="sheet">
     <label for="cwd">Folder</label><input type="text" id="cwd" title="Working folder" placeholder="Working folder">
     <label for="extra">Extra folders</label><input type="text" id="extra" title="Extra folders the agent may use (semicolon-separated)" placeholder="a;b">
-    <span class="muted">Permissions</span><label title="Kept for this working folder. Runs start in bypassPermissions mode and no permission card is shown. Hooks, the Budget and the Workflow block still apply. Unticking takes effect on the next run."><input type="checkbox" id="allowAll">Allow everything (no permission cards)</label>
+    <span class="muted">Permissions</span><label title="Kept for this working folder. Runs start in bypassPermissions mode and no permission card is shown. Hooks, the Budget and the Workflow block (unless Ultracode is ticked) still apply. Unticking takes effect on the next run."><input type="checkbox" id="allowAll">Allow everything (no permission cards)</label>
     <span class="muted" id="allowsLabel" title="Rules saved for this working folder">Always allowed here</span><div id="allows" role="group" aria-labelledby="allowsLabel"></div>
     <label for="budget">Budget</label><input type="number" id="budget" min="0" step="0.5" title="Most this run may spend, in USD. The run ends when it gets there. Blank uses the apiChat.maxBudgetUsd setting; 0 means no cap." placeholder="USD">
     <label for="ctx">Context</label><textarea id="ctx" placeholder="Added to the system prompt for every run in this folder"></textarea>
