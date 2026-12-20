@@ -8,3 +8,4 @@ Changes compared to the original API Chat (tunaria/api-chat, main at 42f11cb, ve
 - When a run finishes past its cap, the panel says it reached the budget even if the CLI reports success.
 - The Workflow tool is refused (`--disallowedTools Workflow`) unless Ultracode is ticked.
 - Tests: `test/spend.test.js` (plain node, no API calls).
+- package.json: `files` now ships every root `.js` file (`*.js`) and an `npm test` script runs `test/run.js`.
