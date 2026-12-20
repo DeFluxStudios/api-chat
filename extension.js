@@ -446,7 +446,7 @@ function openPanel(ctx, resumeId) {
       if (!sessionId) return;
       const list = convs(); let c = list.find((x) => x.id === sessionId);
       if (!c) { c = { id: sessionId, title: firstPrompt.replace(/\s+/g, ' ').trim().slice(0, 60), cwd: runCwd, model: runModel, updated: Date.now(), cost: 0, base: runBase }; list.push(c); }
-      c.updated = Date.now(); c.model = runModel; c.cost = (c.cost || 0) + (cost || 0);
+      c.updated = Date.now(); c.model = runModel; c.base = runBase; c.cost = (c.cost || 0) + (cost || 0);
       saveConvs(list); sendConvs(); panel.title = 'API Chat: ' + c.title;
     };
 
