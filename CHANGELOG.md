@@ -9,3 +9,4 @@ Changes compared to the original API Chat (tunaria/api-chat, main at 42f11cb, ve
 - Run line shows cache detail; a conversation total line; a one-time nudge when the context grows large.
 - The conversation's cache baseline moves to each completed run's settings.
 - Tests: `test/cost.test.js` and `test/cost-panel.test.js` (editor API and CLI replaced by stand-ins).
+- package.json: `files` now ships every root `.js` file (`*.js`) and an `npm test` script runs `test/run.js`.
