@@ -10,3 +10,4 @@ Changes compared to the original API Chat (tunaria/api-chat, main at 42f11cb, ve
 - Panels open on the same folder share one saved list, so one cannot undo another's change.
 - A failed save is reported in the panel.
 - Tests: `test/allows.test.js`.
+- package.json: `files` now ships every root `.js` file (`*.js`) and an `npm test` script runs `test/run.js`.
