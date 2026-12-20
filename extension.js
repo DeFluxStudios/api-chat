@@ -272,7 +272,7 @@ function openPanel(ctx, resumeId) {
   const changeAllows = (edit) => {
     const next = allowStore.change(g.get(ALLOWS, {}), allowCwd, edit);
     ({ tools: alwaysAllow, prefixes } = allowStore.load(next, allowCwd)); sendAllows();
-    return g.update(ALLOWS, next);
+    return g.update(ALLOWS, next).then(undefined, (e) => post({ type: 'err', text: 'Could not save the allow rules: ' + e }));
   };
   // after a new "Always", answer the cards already waiting that the new rule covers
   const sweepPending = () => {
