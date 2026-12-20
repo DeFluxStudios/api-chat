@@ -475,8 +475,14 @@ function openPanel(ctx, resumeId) {
         } else for (const r of eventRows(ev, showEvents)) post({ type: r.type, text: r.text, sub });
       }
     });
-    proc.stderr.on('data', (d) => { for (const r of stderrRows(redact(d.toString()), showEvents)) post(r); });
+    let errBuf = '';
+    const errLines = (text) => { for (const r of stderrRows(redact(text), showEvents)) post(r); };
+    proc.stderr.on('data', (d) => {
+      errBuf += d.toString(); const cut = errBuf.lastIndexOf('\n');
+      if (cut >= 0) { const whole = errBuf.slice(0, cut); errBuf = errBuf.slice(cut + 1); if (whole.trim()) errLines(whole); }
+    });
     proc.on('close', () => {
+      if (errBuf.trim()) errLines(errBuf); errBuf = '';
       proc = null; denyAll();
       for (const r of denialRows(runResult, showEvents)) post(r);
       if (runResult) {
