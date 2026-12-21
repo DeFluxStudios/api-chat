@@ -1,0 +1,77 @@
+# Tests on Windows, macOS and Linux, packages the extension, and on every merge to main publishes
+# the package as a release so it can be installed with one download:
+#   https://github.com/tunaria/api-chat/releases/latest/download/api-chat.vsix
+name: Build
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm test
+
+  package:
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --omit=dev
+      - name: Package
+        run: npx --yes @vscode/vsce@3 package --out api-chat.vsix
+      - name: Check the package
+        shell: bash
+        run: |
+          unzip -l api-chat.vsix
+          for f in extension.js permission-mcp.js media/chat.html node_modules/@anthropic-ai/sdk/package.json; do
+            unzip -l api-chat.vsix "extension/$f" > /dev/null || { echo "::error::api-chat.vsix is missing $f"; exit 1; }
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: api-chat-vsix
+          path: api-chat.vsix
+
+  release:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: package
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: api-chat-vsix
+      - name: Publish release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(node -p "require('./package.json').version")
+          tag="v${version}-build.${GITHUB_RUN_NUMBER}"
+          cp api-chat.vsix "api-chat-${version}.vsix"
+          gh release create "$tag" api-chat.vsix "api-chat-${version}.vsix" \
+            --target "$GITHUB_SHA" --title "API Chat ${version} (build ${GITHUB_RUN_NUMBER})" \
+            --notes "Built from ${GITHUB_SHA}. Install: download api-chat.vsix, then run Extensions: Install from VSIX... or <editor-cli> --install-extension api-chat.vsix." \
+            --latest

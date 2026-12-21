@@ -3,32 +3,31 @@
 // delegates to) is routed to the panel through permission-mcp.js for the person to answer.
 const vscode = require('vscode');
 const cp = require('child_process');
+const { eventLevel, eventArgs, eventRows, denialRows, stderrRows } = require('./events.js');
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
+const allowStore = require('./allows.js');
 const http = require('http');
 const crypto = require('crypto');
+const permit = require('./permit.js');
+const { insideRoots } = permit;
+const { budgetUsd, spendArgs, hitBudget, budgetLine } = require('./spend.js');
+const costGuard = require('./cost');
 
 const KEY = 'apiChat.anthropicKey';
 const PREFS = 'apiChat.prefs';
 const CONVS = 'apiChat.conversations';
 const CTX = 'apiChat.context'; // { [folderPath]: text }
+const ALLOWS = 'apiChat.allows'; // { [folder]: { tools, prefixes } }, see allows.js
+const ALLOW_ALL = 'apiChat.allowAll'; // { [folder]: true } where Allow everything is on, see permit.js
 const READ_TOOLS = ['Read', 'Glob', 'Grep', 'LS', 'TodoWrite'];
 const SHELL = new Set(['Bash', 'PowerShell']);
 const EDIT_TOOLS = new Set(['Edit', 'MultiEdit', 'Write', 'NotebookEdit']);
-// true when p resolves inside one of roots (case-insensitive on Windows, no ".." escapes)
-function insideRoots(p, roots) {
-  const norm = (x) => { const r = path.resolve(x); return process.platform === 'win32' ? r.toLowerCase() : r; };
-  const t = norm(p);
-  return roots.some((r) => { const b = norm(r); return t === b || t.startsWith(b.endsWith(path.sep) ? b : b + path.sep); });
-}
-const CHAIN = /[;&|<>`(){}$@]/;
-const LAUNCHERS = new Set(['bash','sh','zsh','cmd','cmd.exe','powershell','powershell.exe','pwsh','pwsh.exe','node','python','python3','py','perl','ruby','iex','invoke-expression','env','xargs','sudo','start','start-process','wsl','git-bash']);
 const EFFORTS = new Set(['low', 'medium', 'high', 'xhigh', 'max']);
-const MODES = new Set(['default', 'acceptEdits', 'plan']);
-const MODELS = new Set(['claude-fable-5-1', 'claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5']);
+const MODELS = new Set(['claude-fable-5-2', 'claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5']);
 const FALLBACK_MODEL = 'claude-sonnet-5-5';
-const NEEDS_FALLBACK = new Set(['claude-opus-5-5', 'claude-fable-5-1']); // big models can be overloaded
+const NEEDS_FALLBACK = new Set(['claude-opus-5-5', 'claude-fable-5-2']); // big models can be overloaded
 const ADVISOR_DESC = 'Senior advisor. Consult before committing to a plan, when stuck, when a fix touched more than one file, '
   + 'for root-cause analysis and code review. Returns a short recommendation, not code edits.';
 const ADVISOR_PROMPT = 'You are a senior engineer acting as an advisor. Read the question you are given, then look at the relevant '
@@ -51,6 +50,7 @@ function usageLine(r) {
 }
 // tools that never get an "Always allow": each call changes files or reaches the network
 const NO_ALWAYS = new Set([...EDIT_TOOLS, 'WebFetch', 'WebSearch']);
+const canAlways = (name) => !NO_ALWAYS.has(name) && !allowStore.neverAlways(name);
 const cfg = () => vscode.workspace.getConfiguration('apiChat');
 const redactor = (key) => (t) => (key ? String(t).split(key).join('[redacted]') : String(t));
 // CLI project folder name for a working folder (~/.claude/projects/<slug>)
@@ -59,7 +59,7 @@ const slugOf = (cwd) => String(cwd || '').replace(/[^A-Za-z0-9]/g, '-');
 function findClaude() {
   const custom = String(cfg().get('claudePath') || '').trim();
   if (custom) return custom;
-  const roots = ['.antigravity-ide', '.vscode', '.vscode-insiders', '.cursor'].map((d) => path.join(os.homedir(), d, 'extensions'));
+  const roots = ['.antigravity', '.antigravity-ide', '.vscode', '.vscode-insiders', '.cursor'].map((d) => path.join(os.homedir(), d, 'extensions'));
   const hits = [];
   for (const r of roots) {
     let dirs = [];
@@ -85,27 +85,68 @@ async function getKey(ctx, ask) {
   return k && k.trim();
 }
 
-function activate(ctx) {
+// Panels that are open now, so a reload can tell whether one is mid-run and reopen them afterwards.
+const panels = new Set();
+
+// Reload this extension's own code without restarting the window or any other extension.
+// The new files are loaded first; the running copy is shut down only once they have loaded.
+// Not picked up this way: package.json (command titles in the palette, settings definitions).
+function reload(ctx) {
+  if ([...panels].some((p) => p.busy())) {
+    vscode.window.showWarningMessage('API Chat: a run is still going. Press Stop or wait for it to finish, then reload.');
+    return false;
+  }
+  const root = __dirname.toLowerCase() + path.sep;
+  const own = Object.keys(require.cache).filter((k) => {
+    const low = k.toLowerCase();
+    return low.startsWith(root) && !low.slice(root.length).startsWith('node_modules' + path.sep);
+  });
+  const kept = own.map((k) => [k, require.cache[k]]);
+  for (const k of own) delete require.cache[k];
+  let fresh;
+  try { fresh = require(__filename); }
+  catch (e) {
+    for (const [k, v] of kept) require.cache[k] = v;
+    vscode.window.showErrorMessage('API Chat did not reload; the copy that was running is still in use. ' + ((e && e.message) || e));
+    return false;
+  }
+  const ids = [...panels].map((p) => p.id());
+  for (const p of [...panels]) p.panel.dispose();
+  for (const d of ctx.subscriptions.splice(0)) { try { d.dispose(); } catch { /* already gone */ } }
+  fresh.activate(ctx, ids);
+  vscode.window.setStatusBarMessage('API Chat reloaded', 4000);
+  return true;
+}
+
+function activate(ctx, reopen) {
+  // Fable 5.2 replaced Fable 5.1 in the model lists; move a saved 5.1 choice so the panel shows it.
+  const saved = ctx.globalState.get(PREFS, {});
+  if (saved && (saved.model === 'claude-fable-5-1' || saved.advisorModel === 'claude-fable-5-1')) {
+    const up = (x) => (x === 'claude-fable-5-1' ? 'claude-fable-5-2' : x);
+    ctx.globalState.update(PREFS, Object.assign({}, saved, { model: up(saved.model), advisorModel: up(saved.advisorModel) }));
+  }
+  // The panel is otherwise reachable only from the command palette; a status bar button makes it findable.
+  const button = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right, 100);
+  button.text = '$(comment-discussion) API Chat';
+  button.tooltip = 'Open an API Chat panel (billed to your own API key)';
+  button.command = 'apiChat.open';
+  button.show();
+  ctx.subscriptions.push(button);
+  const again = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right, 99);
+  again.text = '$(refresh)';
+  again.tooltip = 'Reload API Chat (this extension only; the window, other extensions and their sessions keep running)';
+  again.command = 'apiChat.reload';
+  again.show();
+  ctx.subscriptions.push(again, vscode.commands.registerCommand('apiChat.reload', () => reload(ctx)));
+  // after a reload: put back the panels that were open, each on the conversation it had
+  for (const id of reopen || []) openPanel(ctx, id);
   ctx.subscriptions.push(
     vscode.commands.registerCommand('apiChat.setKey', () => getKey(ctx, true)),
     vscode.commands.registerCommand('apiChat.clearKey', async () => { await ctx.secrets.delete(KEY); vscode.window.showInformationMessage('API Chat key cleared.'); }),
     vscode.commands.registerCommand('apiChat.open', () => openPanel(ctx)),
   );
+  require('./direct-commands').register(ctx, getKey);
 }
-
-// A shell command is "simple" when it has no chaining, piping, redirection or substitution,
-// and is a single line. Only simple commands can be approved by prefix.
-const simpleWords = (cmd) => {
-  if (typeof cmd !== 'string' || CHAIN.test(cmd) || /[\r\n]/.test(cmd.trim())) return null;
-  const w = cmd.trim().split(/\s+/).filter(Boolean);
-  return w.length ? w : null;
-};
-const shellPrefix = (cmd) => {
-  const w = simpleWords(cmd);
-  if (!w || w.length < 2 || LAUNCHERS.has(w[0].toLowerCase())) return null;
-  return w.slice(0, 2).join(' ');
-};
-const prefixMatches = (cmd, prefix) => { const w = simpleWords(cmd); const p = String(prefix || '').split(' '); return !!w && p.length >= 2 && !LAUNCHERS.has(p[0].toLowerCase()) && prefix.split(' ').every((x, i) => w[i] === x); };
 
 // CLI transcript lookup: ~/.claude/projects/<slug>/<id>.jsonl
 function findTranscript(cwd, id) {
@@ -140,7 +181,7 @@ function readHistory(file) {
   return out;
 }
 
-function openPanel(ctx) {
+function openPanel(ctx, resumeId) {
   const g = ctx.globalState;
   const panel = vscode.window.createWebviewPanel('apiChat', 'API Chat', vscode.ViewColumn.Beside, { enableScripts: true, retainContextWhenHidden: true });
   const nonce = crypto.randomBytes(16).toString('base64');
@@ -149,11 +190,25 @@ function openPanel(ctx) {
   const ws = vscode.workspace.workspaceFolders;
   let sessionId = null, proc = null, spent = 0;
   const post = (m) => panel.webview.postMessage(m);
+  const entry = { panel, busy: () => !!proc, id: () => sessionId };
+  panels.add(entry);
+  panel.onDidDispose(() => panels.delete(entry));
 
   const convs = () => g.get(CONVS, []);
   const saveConvs = (list) => g.update(CONVS, list);
   const sendConvs = () => post({ type: 'convs', list: convs().slice().sort((a, b) => b.updated - a.updated), current: sessionId });
   const ctxFor = (cwd) => (g.get(CTX, {})[cwd] || '');
+  // Cost guard: what the open conversation was started with, and when its cache runs out.
+  const conv = () => (sessionId ? convs().find((x) => x.id === sessionId) : null);
+  const guardCur = (p) => ({ model: p.model, advisor: p.advisor !== false, advisorModel: p.advisorModel, autoReads: !!p.autoReads,
+    context: crypto.createHash('sha256').update(ctxFor(p.cwd).trim()).digest('hex').slice(0, 16) });
+  const sendGuard = () => {
+    const c = conv(), p = Object.assign({}, prefs, g.get(PREFS, {}));
+    const long = p.longCache !== false;
+    const base = c ? (c.base || { model: c.model }) : null;
+    post({ type: 'guard', notes: costGuard.guardNotes(base, guardCur(p), c ? c.ctx || 0 : 0, long),
+      cache: c ? costGuard.cacheState({ lastAt: c.lastAt, tokens: c.ctx, model: c.model, longCache: c.longCache !== false, nextLong: long }) : null });
+  };
 
   // Pick up print-mode (sdk-cli) sessions the CLI saved on disk that the list doesn't know about,
   // e.g. runs from before an extension reload. Only the workspace folders' own projects are read,
@@ -195,23 +250,42 @@ function openPanel(ctx) {
   importTranscripts();
 
   const prefs = Object.assign({ model: String(cfg().get('defaultModel', 'claude-sonnet-5-5')),
-    advisor: cfg().get('advisor', true) !== false, advisorModel: String(cfg().get('advisorModel', 'claude-opus-5-5')), effort: 'high', mode: 'default', autoReads: true, ultracode: false,
+    advisor: cfg().get('advisor', true) !== false, advisorModel: String(cfg().get('advisorModel', 'claude-opus-5-5')), effort: 'high', mode: 'default', autoReads: true, ultracode: false, budget: '', longCache: cfg().get('longCache', true) !== false,
     cwd: ws ? ws[0].uri.fsPath : os.homedir(), extraDirs: '' }, g.get(PREFS, {}));
-  const sendInit = () => { post({ type: 'init', prefs: Object.assign({}, prefs, g.get(PREFS, {})), context: ctxFor(Object.assign({}, prefs, g.get(PREFS, {})).cwd) }); sendConvs(); };
+  const sendInit = () => { post({ type: 'init', budgetDefault: budgetUsd('', cfg().get('maxBudgetUsd', 2)), prefs: Object.assign({}, prefs, g.get(PREFS, {})), context: ctxFor(Object.assign({}, prefs, g.get(PREFS, {})).cwd) }); sendConvs(); };
   sendInit();
 
   // Permission bridge: permission-mcp.js POSTs here; the answer comes from the panel's buttons.
   const token = crypto.randomBytes(24).toString('hex');
   const pending = new Map();
-  let run = { mode: 'default', autoReads: false, roots: [] }; // settings of the run in progress
-  const alwaysAllow = new Set();   // non-shell tool names approved for this conversation
-  let prefixes = new Set();        // shell command prefixes approved for this conversation
+  let run = { mode: 'default', autoReads: false, allowAll: false, roots: [] }; // settings of the run in progress
+  // Allow everything, per working folder: the CLI runs in bypassPermissions mode and the bridge
+  // answers every request "allow" without a card, in case the CLI still asks
+  const allowAllFor = (cwd) => permit.allowAllOn(g.get(ALLOW_ALL, {}), cwd);
+  const sendAllowAll = (cwd) => post({ type: 'allowAll', on: allowAllFor(cwd) });
+  // "Always" rules belong to the working folder (allowCwd) and are saved, so they hold across
+  // conversations and restarts until removed in the panel
+  let alwaysAllow = new Set();     // non-shell tool names approved in this folder
+  let prefixes = new Set();        // shell command prefixes approved in this folder
+  let allowCwd = '';
   const subTools = new Set(); // tool_use ids issued inside a subagent
   const sendAllows = () => post({ type: 'allows', tools: [...alwaysAllow], prefixes: [...prefixes] });
-  const persistPrefixes = () => {
-    if (!sessionId) return;
-    const list = convs(); const c = list.find((x) => x.id === sessionId);
-    if (c) { c.prefixes = [...prefixes]; saveConvs(list); }
+  const loadAllows = (cwd) => {
+    allowCwd = cwd; ({ tools: alwaysAllow, prefixes } = allowStore.load(g.get(ALLOWS, {}), cwd)); sendAllows();
+  };
+  // The saved store is the one truth: a change is applied to it (not written from this panel's copy)
+  // and the panel's copy is read back from it, so panels open on the same folder cannot undo each other
+  const changeAllows = (edit) => {
+    const next = allowStore.change(g.get(ALLOWS, {}), allowCwd, edit);
+    ({ tools: alwaysAllow, prefixes } = allowStore.load(next, allowCwd)); sendAllows();
+    return g.update(ALLOWS, next).then(undefined, (e) => post({ type: 'err', text: 'Could not save the allow rules: ' + e }));
+  };
+  // after a new "Always", answer the cards already waiting that the new rule covers
+  const sweepPending = () => {
+    for (const [id, f] of pending) {
+      const covered = f.isShell ? permit.commandCovered(f.cmd, prefixes, run.roots) : alwaysAllow.has(f.tool);
+      if (covered) { pending.delete(id); f.done('allow'); post({ type: 'answered', id }); }
+    }
   };
   const server = http.createServer((req, res) => {
     if (req.method !== 'POST' || req.url !== '/ask' || req.headers['x-token'] !== token) {
@@ -226,6 +300,9 @@ function openPanel(ctx) {
         : { behavior: 'allow', updatedInput: a.input }));
       const isShell = SHELL.has(a.tool_name);
       const cmd = isShell && a.input ? a.input.command : null;
+      // read the folder's rules again, in case another panel removed one while this run was going
+      if (allowCwd) loadAllows(allowCwd);
+      if (run.allowAll || allowAllFor(run.roots[0])) return reply('allow');
       if (!isShell && alwaysAllow.has(a.tool_name)) return reply('allow');
       // honor the panel's own settings when the CLI still asks (e.g. a path outside its folders)
       const fp = a.input && (a.input.file_path || a.input.notebook_path || a.input.path);
@@ -233,15 +310,18 @@ function openPanel(ctx) {
       const inRoots = (x) => x === undefined || x === '' || (typeof x === 'string' && insideRoots(path.resolve(run.roots[0] || '', x), run.roots));
       if (run.autoReads && READ_TOOLS.includes(a.tool_name) && (a.tool_name === 'TodoWrite' || inRoots(fp))) return reply('allow');
       if (run.mode === 'acceptEdits' && EDIT_TOOLS.has(a.tool_name) && typeof fp === 'string' && insideRoots(fp, run.roots)) return reply('allow');
-      if (isShell) for (const p of prefixes) if (prefixMatches(cmd, p)) return reply('allow');
-      const prefix = isShell ? shellPrefix(cmd) : null;
+      // a chained command is covered only when every part matches a saved prefix on its own
+      if (isShell && permit.commandCovered(cmd, prefixes, run.roots)) return reply('allow');
+      const newPrefixes = isShell ? permit.shellPrefixes(cmd, run.roots) : null;
+      const prefix = newPrefixes && newPrefixes.length ? newPrefixes.join(' + ') : null;
       const id = crypto.randomBytes(8).toString('hex');
-      pending.set(id, (decision) => {
-        if (decision === 'always' && !isShell && !NO_ALWAYS.has(a.tool_name)) { alwaysAllow.add(a.tool_name); sendAllows(); }
-        if (decision === 'prefix' && prefix) { prefixes.add(prefix); persistPrefixes(); sendAllows(); }
+      pending.set(id, { tool: a.tool_name, isShell, cmd, done: (decision) => {
+        const added = (decision === 'always' && !isShell && canAlways(a.tool_name)) || (decision === 'prefix' && !!prefix);
+        if (added) changeAllows(isShell ? { addPrefixes: newPrefixes } : { addTools: [a.tool_name] });
         reply(decision === 'deny' ? 'deny' : 'allow');
-      });
-      post({ type: 'ask', id, tool: a.tool_name, shell: isShell, prefix, always: !isShell && !NO_ALWAYS.has(a.tool_name), sub: subTools.has(a.tool_use_id), input: JSON.stringify(a.input, null, 2).slice(0, 4000) });
+        if (added) sweepPending();
+      } });
+      post({ type: 'ask', id, tool: a.tool_name, shell: isShell, prefix, always: !isShell && canAlways(a.tool_name), sub: subTools.has(a.tool_use_id), input: JSON.stringify(a.input, null, 2).slice(0, 4000) });
     });
   });
   server.listen(0, '127.0.0.1');
@@ -250,38 +330,55 @@ function openPanel(ctx) {
   const mcpFile = path.join(ctx.globalStorageUri.fsPath, 'mcp-' + crypto.randomBytes(6).toString('hex') + '.json');
   fs.mkdirSync(path.dirname(mcpFile), { recursive: true });
 
-  const denyAll = () => { for (const f of pending.values()) f('deny'); pending.clear(); };
-  const resetConv = () => { sessionId = null; panel.title = 'API Chat'; alwaysAllow.clear(); prefixes = new Set(); subTools.clear(); sendAllows(); };
+  const denyAll = () => { const waiting = [...pending.values()]; pending.clear(); for (const f of waiting) f.done('deny'); };
+  const resetConv = () => { sessionId = null; panel.title = 'API Chat'; subTools.clear(); };
   const busyMsg = () => post({ type: 'sys', text: 'Still running; press Stop first.' });
 
-  panel.webview.onDidReceiveMessage(async (m) => {
-    if (m.type === 'answer') { const f = pending.get(m.id); if (f) { pending.delete(m.id); f(m.decision); } return; }
-    if (m.type === 'ready') { sendInit(); sendAllows(); return; }
+  let handle = null;
+  panel.webview.onDidReceiveMessage(handle = async (m) => {
+    // reopened by a reload: once the page is up, pick the conversation this panel had
+    if (m.type === 'ready' && resumeId) { const id = resumeId; resumeId = null; setTimeout(() => handle({ type: 'pick', id }), 0); }
+    if (m.type === 'answer') { const f = pending.get(m.id); if (f) { pending.delete(m.id); f.done(m.decision); } return; }
+    if (m.type === 'ready') { sendInit(); if (!proc) loadAllows(Object.assign({}, prefs, g.get(PREFS, {})).cwd); else sendAllows(); sendGuard(); sendAllowAll(Object.assign({}, prefs, g.get(PREFS, {})).cwd); return; }
+    if (m.type === 'allowAll') {
+      await g.update(ALLOW_ALL, permit.setAllowAll(g.get(ALLOW_ALL, {}), m.cwd, !!m.on));
+      sendAllowAll(m.cwd);
+      const sameFolder = !proc || permit.folderKey(m.cwd) === permit.folderKey(run.roots[0] || '');
+      if (m.on && sameFolder) {
+        // the cards already waiting are answered at once
+        const waiting = [...pending.entries()]; pending.clear();
+        for (const [id, f] of waiting) { f.done('allow'); post({ type: 'answered', id, why: 'Allow everything' }); }
+      } else if (!m.on && proc && run.allowAll) post({ type: 'sys', text: 'Allow everything is off from the next run; this run carries on without asking.' });
+      return;
+    }
     if (m.type === 'removeAllow') {
-      if (m.tool) alwaysAllow.delete(m.tool);
-      if (m.prefix) { prefixes.delete(m.prefix); persistPrefixes(); }
-      sendAllows(); return;
+      changeAllows({ removeTools: m.tool ? [m.tool] : [], removePrefixes: m.prefix ? [m.prefix] : [] }); return;
     }
     if (m.type === 'stop') { denyAll(); if (proc) proc.kill(); return; }
-    if (m.type === 'prefs') { await g.update(PREFS, Object.assign({}, g.get(PREFS, {}), m.prefs)); return; }
-    if (m.type === 'getContext') { post({ type: 'context', text: ctxFor(m.cwd) }); return; }
+    if (m.type === 'prefs') { await g.update(PREFS, Object.assign({}, g.get(PREFS, {}), m.prefs)); sendGuard(); return; }
+    if (m.type === 'getContext') { post({ type: 'context', text: ctxFor(m.cwd) }); if (!proc) loadAllows(m.cwd); sendAllowAll(m.cwd); return; }
     if (m.type === 'setContext') {
       const all = Object.assign({}, g.get(CTX, {}));
       if (m.text && m.text.trim()) all[m.cwd] = m.text; else delete all[m.cwd];
-      await g.update(CTX, all); return;
+      await g.update(CTX, all); sendGuard(); return;
     }
-    if (m.type === 'new') { if (proc) return busyMsg(); resetConv(); post({ type: 'clear' }); post({ type: 'sys', text: 'New conversation.' }); sendConvs(); return; }
+    if (m.type === 'new') { if (proc) return busyMsg(); resetConv(); post({ type: 'clear' }); post({ type: 'sys', text: 'New conversation.' }); sendConvs(); sendGuard(); return; }
     if (m.type === 'pick') {
       if (proc) return busyMsg();
       const c = convs().find((x) => x.id === m.id); if (!c) return;
-      resetConv(); sessionId = c.id; prefixes = new Set(c.prefixes || []); sendAllows();
+      resetConv(); sessionId = c.id; loadAllows(c.cwd);
+      // prefixes saved with a conversation by earlier versions move to its folder, once
+      if (c.prefixes && c.prefixes.length) {
+        changeAllows({ addPrefixes: c.prefixes });
+        const list = convs(); const old = list.find((x) => x.id === c.id); if (old) { delete old.prefixes; saveConvs(list); }
+      }
       post({ type: 'clear' });
       const f = findTranscript(c.cwd, c.id);
       if (!f) post({ type: 'sys', text: 'Transcript not found; the conversation will still resume.' });
       else for (const h of readHistory(f)) post(h);
-      panel.title = 'API Chat: ' + c.title; post({ type: 'resumed', cwd: c.cwd, model: c.model, context: ctxFor(c.cwd) });
+      panel.title = 'API Chat: ' + c.title; post({ type: 'resumed', cwd: c.cwd, model: c.model, context: ctxFor(c.cwd) }); sendAllowAll(c.cwd);
       post({ type: 'sys', text: `Resuming "${c.title}"` + (c.cost ? ` · spent so far $${c.cost.toFixed(3)}` : '') });
-      sendConvs(); return;
+      sendConvs(); sendGuard(); return;
     }
     if (m.type === 'delete') {
       if (proc && m.id === sessionId) return busyMsg();
@@ -291,6 +388,7 @@ function openPanel(ctx) {
     }
     if (m.type !== 'send') return;
     if (proc) { busyMsg(); return; }
+    loadAllows(m.cwd);
     const key = await getKey(ctx, false);
     if (!key) { post({ type: 'sys', text: 'No API key set.' }); return; }
 
@@ -300,11 +398,14 @@ function openPanel(ctx) {
       env: { ELECTRON_RUN_AS_NODE: '1', API_CHAT_PORT: String(server.address().port), API_CHAT_TOKEN: token },
     } } }));
 
-    const mode = MODES.has(m.mode) ? m.mode : 'default';
-    const args = ['-p', '--output-format', 'stream-json', '--verbose', '--model', m.model, '--permission-mode', mode,
+    const mode = permit.MODES.has(m.mode) ? m.mode : 'default';
+    const allowAll = allowAllFor(m.cwd);
+    const args = ['-p', '--output-format', 'stream-json', '--verbose', '--model', m.model, '--permission-mode', permit.cliMode(mode, allowAll),
       '--mcp-config', mcpFile, '--permission-prompt-tool', 'mcp__apichat__approve'];
     if (EFFORTS.has(m.effort)) args.push('--effort', m.effort);
     if (NEEDS_FALLBACK.has(m.model)) args.push('--fallback-model', FALLBACK_MODEL);
+    const budget = budgetUsd(m.budget, cfg().get('maxBudgetUsd', 2));
+    args.push(...spendArgs({ budget, ultracode: !!m.ultracode }));
     const advisorOn = m.advisor !== false;
     if (advisorOn) args.push('--agents', advisorAgents(MODELS.has(m.advisorModel) ? m.advisorModel : 'claude-opus-5-5'));
     // no --allowedTools for reads: the CLI would then allow them on any path. Reads it asks about go
@@ -316,15 +417,26 @@ function openPanel(ctx) {
     if (context) args.push('--append-system-prompt', context);
     for (const d of String(m.extraDirs || '').split(';').map((x) => x.trim()).filter(Boolean)) args.push('--add-dir', d);
     if (sessionId) args.push('--resume', sessionId);
+    // hook results, compaction, retries and denials are shown in the panel (apiChat.showEvents)
+    const showEvents = eventLevel(cfg().get('showEvents'));
+    args.push(...eventArgs(showEvents));
     // wait for background tasks (subagents, long commands) up to apiChat.backgroundWaitCeilingMs;
     // the default 0 means however long they take, so print mode doesn't exit and stop the run partway
     const ceiling = Number(cfg().get('backgroundWaitCeilingMs', 0));
-    const env = { ...process.env, ANTHROPIC_API_KEY: key,
+    const longCache = m.longCache !== false;
+    const env = { ...process.env, ...costGuard.costEnv({ longCache, subagentModel: String(cfg().get('subagentModel', '') || '') }), ANTHROPIC_API_KEY: key,
       CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS: String(Number.isFinite(ceiling) && ceiling > 0 ? Math.floor(ceiling) : 0) };
     const redact = redactor(key);
     delete env.CLAUDE_CODE_OAUTH_TOKEN;
     const firstPrompt = m.text, runCwd = m.cwd, runModel = m.model;
-    run = { mode, autoReads: !!m.autoReads,
+    const resumed = !!sessionId, before = conv();
+    const runBase = guardCur(m);
+    if (before) {
+      for (const t of costGuard.guardNotes(before.base || { model: before.model }, runBase, before.ctx || 0, longCache)) post({ type: 'sys', text: t });
+      const cs = costGuard.cacheState({ lastAt: before.lastAt, tokens: before.ctx, model: before.model, longCache: before.longCache !== false, nextLong: longCache });
+      if (cs && Date.now() > cs.until) post({ type: 'sys', text: cs.cold });
+    }
+    run = { mode, autoReads: !!m.autoReads, allowAll,
       roots: [m.cwd, ...String(m.extraDirs || '').split(';').map((x) => x.trim()).filter(Boolean)] };
     const exe = findClaude();
     const spawnErr = (e) => (e && e.code === 'ENOENT'
@@ -339,12 +451,12 @@ function openPanel(ctx) {
     const touchConv = (cost) => {
       if (!sessionId) return;
       const list = convs(); let c = list.find((x) => x.id === sessionId);
-      if (!c) { c = { id: sessionId, title: firstPrompt.replace(/\s+/g, ' ').trim().slice(0, 60), cwd: runCwd, model: runModel, updated: Date.now(), cost: 0 }; list.push(c); }
-      c.updated = Date.now(); c.model = runModel; c.cost = (c.cost || 0) + (cost || 0); c.prefixes = [...prefixes];
+      if (!c) { c = { id: sessionId, title: firstPrompt.replace(/\s+/g, ' ').trim().slice(0, 60), cwd: runCwd, model: runModel, updated: Date.now(), cost: 0, base: runBase }; list.push(c); }
+      c.updated = Date.now(); c.model = runModel; c.base = runBase; c.cost = (c.cost || 0) + (cost || 0);
       saveConvs(list); sendConvs(); panel.title = 'API Chat: ' + c.title;
     };
 
-    let buf = '', registered = false, runResult = null;
+    let buf = '', registered = false, runResult = null, lastCtx = 0;
     proc.stdout.on('data', (d) => {
       buf += redact(d.toString());
       let i;
@@ -355,6 +467,7 @@ function openPanel(ctx) {
         if (ev.session_id) { sessionId = ev.session_id; if (!registered) { registered = true; touchConv(0); } }
         const sub = !!ev.parent_tool_use_id;
         if (ev.type === 'assistant') {
+          if (!sub && ev.message.usage) lastCtx = costGuard.contextTokens(ev.message.usage) || lastCtx;
           for (const c of ev.message.content || []) {
             if (c.type === 'text') post({ type: 'text', text: c.text, sub });
             else if (c.type === 'tool_use') {
@@ -365,18 +478,37 @@ function openPanel(ctx) {
           }
         } else if (ev.type === 'result' && !sub) {
           runResult = ev; // the CLI can emit more than one; the last carries the run's total
-        }
+        } else for (const r of eventRows(ev, showEvents)) post({ type: r.type, text: r.text, sub });
       }
     });
-    proc.stderr.on('data', (d) => post({ type: 'err', text: redact(d.toString()) }));
+    let errBuf = '';
+    const errLines = (text) => { for (const r of stderrRows(redact(text), showEvents)) post(r); };
+    proc.stderr.on('data', (d) => {
+      errBuf += d.toString(); const cut = errBuf.lastIndexOf('\n');
+      if (cut >= 0) { const whole = errBuf.slice(0, cut); errBuf = errBuf.slice(cut + 1); if (whole.trim()) errLines(whole); }
+    });
     proc.on('close', () => {
+      if (errBuf.trim()) errLines(errBuf); errBuf = '';
       proc = null; denyAll();
+      for (const r of denialRows(runResult, showEvents)) post(r);
       if (runResult) {
         const cost = runResult.total_cost_usd || 0;
         spent += cost; touchConv(cost);
         post({ type: 'done', final: typeof runResult.result === 'string' ? runResult.result : '',
           text: `Done (${runResult.subtype}) · this run $${cost.toFixed(3)} · panel total $${spent.toFixed(3)}` });
         post({ type: 'sys', text: usageLine(runResult) });
+        if (hitBudget(runResult, budget)) post({ type: 'sys', text: budgetLine(runResult, budget) });
+        const list = convs(), c = list.find((x) => x.id === sessionId);
+        if (c) {
+          c.totals = costGuard.addRun(c.totals, runResult); c.lastAt = Date.now(); c.longCache = longCache;
+          if (lastCtx) c.ctx = lastCtx;
+          saveConvs(list);
+          const nudge = c.nudged ? '' : costGuard.contextNudge(c.ctx || 0, Number(cfg().get('contextNudgeTokens', 100000)));
+          if (nudge) { c.nudged = true; saveConvs(list); } // said once per conversation
+          const extra = [costGuard.cacheLine(runResult, resumed, longCache), c.totals.runs > 1 ? costGuard.totalsLine(c.totals) : '', nudge].filter(Boolean);
+          for (const t of extra) post({ type: 'sys', text: t });
+        }
+        sendGuard();
       }
       post({ type: 'busy', on: false });
     });

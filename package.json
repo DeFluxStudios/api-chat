@@ -3,18 +3,23 @@
   "displayName": "API Chat (Claude CLI on API key)",
   "description": "Runs the Claude CLI in an editor panel, billed to your own Anthropic API key, with every permission request answered in the panel.",
   "publisher": "tunaria",
-  "version": "0.0.2",
+  "version": "0.1.0",
   "license": "MIT",
   "repository": { "type": "git", "url": "https://github.com/tunaria/api-chat.git" },
   "engines": { "vscode": "^1.80.0" },
   "main": "./extension.js",
-  "files": ["extension.js", "permission-mcp.js", "media/", "LICENSE", "README.md"],
-  "activationEvents": [],
+  "scripts": { "test": "node test/run.js" },
+  "files": ["*.js", "media/", "node_modules/**", "LICENSE", "README.md"],
+  "dependencies": { "@anthropic-ai/sdk": "^1.17.0" },
+  "activationEvents": ["onStartupFinished"],
   "contributes": {
     "commands": [
       { "command": "apiChat.open", "title": "API Chat: Open" },
+      { "command": "apiChat.directAsk", "title": "API Chat: Ask About This Text or File (direct, no tools)" },
+      { "command": "apiChat.directCollect", "title": "API Chat: Collect Batch Answers" },
       { "command": "apiChat.setKey", "title": "API Chat: Set API Key" },
-      { "command": "apiChat.clearKey", "title": "API Chat: Clear API Key" }
+      { "command": "apiChat.clearKey", "title": "API Chat: Clear API Key" },
+      { "command": "apiChat.reload", "title": "API Chat: Reload Extension Code" }
     ],
     "configuration": {
       "title": "API Chat",
@@ -27,7 +32,7 @@
         "apiChat.defaultModel": {
           "type": "string",
           "default": "claude-sonnet-5-5",
-          "enum": ["claude-sonnet-5-5", "claude-opus-5-5", "claude-fable-5-1", "claude-haiku-5-5"],
+          "enum": ["claude-sonnet-5-5", "claude-opus-5-5", "claude-fable-5-2", "claude-haiku-5-5"],
           "enumDescriptions": ["Most work (default)", "Deep reasoning", "Long-horizon agents", "Speed"],
           "markdownDescription": "Model a new panel starts with. Opus and Fable runs fall back to Sonnet 5.5 when overloaded."
         },
@@ -39,14 +44,62 @@
         "apiChat.advisorModel": {
           "type": "string",
           "default": "claude-opus-5-5",
-          "enum": ["claude-opus-5-5", "claude-fable-5-1", "claude-sonnet-5-5"],
+          "enum": ["claude-opus-5-5", "claude-fable-5-2", "claude-sonnet-5-5"],
           "markdownDescription": "Model the advisor agent runs on."
+        },
+        "apiChat.maxBudgetUsd": {
+          "type": "number",
+          "default": 2,
+          "minimum": 0,
+          "markdownDescription": "Most a single run may spend, in USD (`--max-budget-usd`). The run ends when it gets there. The panel's Budget field overrides it for that panel. `0` = no cap."
+        },
+        "apiChat.longCache": {
+          "type": "boolean",
+          "default": true,
+          "markdownDescription": "Ask for a 1-hour prompt cache for the main conversation (`CLAUDE_CODE_PROMPT_CACHE_TTL=1h`). With an API key the CLI's cache lasts 5 minutes, so a send after a short pause pays to write the whole conversation again. A 1-hour write costs 2x input, not 1.25x, so this costs more when every send follows the last within five minutes. The panel's Long cache box overrides it for that panel."
+        },
+        "apiChat.subagentModel": {
+          "type": "string",
+          "default": "",
+          "enum": ["", "claude-sonnet-5-5", "claude-haiku-5-5", "claude-opus-5-5"],
+          "enumDescriptions": ["The CLI's own choice (usually the main model)", "Sonnet 5.5", "Haiku 5.5", "Opus 5.5"],
+          "markdownDescription": "Model for subagents and workflow agents that do not name one (`CLAUDE_CODE_SUBAGENT_MODEL`). The advisor keeps its own model, a model named on the call wins, and the built-in Explore and Plan agents are not changed."
+        },
+        "apiChat.contextNudgeTokens": {
+          "type": "number",
+          "default": 100000,
+          "minimum": 0,
+          "markdownDescription": "When a conversation's context passes this many tokens, the panel suggests starting a new one, because every step sends the whole context again. `0` = never."
+        },
+        "apiChat.directStopSequences": {
+          "type": "array",
+          "items": { "type": "string" },
+          "default": [],
+          "markdownDescription": "Direct mode only: the answer ends as soon as the model writes one of these strings (`stop_sequences`). The string itself is not included."
+        },
+        "apiChat.directEffort": {
+          "type": "string",
+          "default": "",
+          "enum": ["", "low", "medium", "high", "xhigh", "max"],
+          "markdownDescription": "Direct mode only: effort for the answer. Empty uses the model's own default."
+        },
+        "apiChat.directLongCache": {
+          "type": "boolean",
+          "default": false,
+          "markdownDescription": "Direct mode only: cache the material for 1 hour, not 5 minutes. Worth it when you ask several questions about the same material with pauses between them; a 1-hour cache write costs 2x input, not 1.25x."
         },
         "apiChat.backgroundWaitCeilingMs": {
           "type": "number",
           "default": 0,
           "minimum": 0,
           "markdownDescription": "How long (ms) a print-mode run waits for background tasks (subagents, long commands) before exiting. `0` = no ceiling: wait however long they take. Sets `CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS` for the CLI."
+        },
+        "apiChat.showEvents": {
+          "type": "string",
+          "default": "problems",
+          "enum": ["off", "problems", "all"],
+          "enumDescriptions": ["Assistant text and tool calls only", "Also hooks that block or fail, failed MCP servers, API retries, compaction and denied tool calls", "Also every hook result, what loaded at the start of a run, and failed tool calls"],
+          "markdownDescription": "Which CLI events the panel shows besides the assistant's text. Anything but `off` passes `--include-hook-events` to the CLI."
         }
       }
     }
